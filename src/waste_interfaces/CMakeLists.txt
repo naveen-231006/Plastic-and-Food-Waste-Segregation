@@ -13,6 +13,8 @@ find_package(std_msgs REQUIRED)
 rosidl_generate_interfaces(${PROJECT_NAME}
   "msg/WasteDetection.msg"
   "msg/SortingCommand.msg"
+  "msg/WeightMeasurement.msg"
+  "msg/FusedDetection.msg"
   DEPENDENCIES builtin_interfaces std_msgs
 )
 

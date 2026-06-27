@@ -219,7 +219,7 @@
     <origin xyz="0.3 0 ${frame_height}" rpy="0 0 0"/>
   </joint>
 
-  <!-- ==================== CAMERA ==================== -->
+  <!-- ==================== TOP CAMERA (primary — looking down) ==================== -->
   <link name="camera_link">
     <visual>
       <geometry>
@@ -244,12 +244,96 @@
     <origin xyz="0 0 ${-frame_thickness/2 - camera_size/2}" rpy="0 ${pi/2} 0"/>
   </joint>
 
-  <!-- Camera optical frame (z-forward convention) -->
+  <!-- Top camera optical frame (z-forward convention) -->
   <link name="camera_optical_link"/>
   <joint name="camera_optical_joint" type="fixed">
     <parent link="camera_link"/>
     <child link="camera_optical_link"/>
     <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+  </joint>
+
+  <!-- ==================== SIDE CAMERA (secondary — looking from the side) ==================== -->
+  <!-- Side camera mount bracket -->
+  <link name="side_camera_mount_link">
+    <visual>
+      <geometry>
+        <box size="0.04 0.02 0.04"/>
+      </geometry>
+      <material name="dark_grey"/>
+    </visual>
+    <collision>
+      <geometry>
+        <box size="0.04 0.02 0.04"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="0.2"/>
+      <inertia ixx="0.00003" ixy="0" ixz="0" iyy="0.00003" iyz="0" izz="0.00003"/>
+    </inertial>
+  </link>
+  <joint name="side_camera_mount_joint" type="fixed">
+    <parent link="conveyor_link"/>
+    <child link="side_camera_mount_link"/>
+    <!-- Mounted on the left rail, looking across the conveyor -->
+    <origin xyz="0.3 ${-conveyor_width/2 - frame_thickness - 0.03} 0.15" rpy="0 0 0"/>
+  </joint>
+
+  <link name="side_camera_link">
+    <visual>
+      <geometry>
+        <box size="${camera_size} ${camera_size} ${camera_size}"/>
+      </geometry>
+      <material name="black"/>
+    </visual>
+    <collision>
+      <geometry>
+        <box size="${camera_size} ${camera_size} ${camera_size}"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="0.1"/>
+      <inertia ixx="0.00004" ixy="0" ixz="0" iyy="0.00004" iyz="0" izz="0.00004"/>
+    </inertial>
+  </link>
+  <joint name="side_camera_joint" type="fixed">
+    <parent link="side_camera_mount_link"/>
+    <child link="side_camera_link"/>
+    <!-- Pointing inward across the belt (positive Y direction) -->
+    <origin xyz="0 0 0" rpy="0 0 ${pi/2}"/>
+  </joint>
+
+  <!-- Side camera optical frame -->
+  <link name="side_camera_optical_link"/>
+  <joint name="side_camera_optical_joint" type="fixed">
+    <parent link="side_camera_link"/>
+    <child link="side_camera_optical_link"/>
+    <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+  </joint>
+
+  <!-- ==================== LOAD CELL SENSOR PAD ==================== -->
+  <!-- Simulated load cell — a flat pad on the conveyor that measures weight -->
+  <link name="load_cell_link">
+    <visual>
+      <geometry>
+        <box size="0.15 0.3 0.005"/>
+      </geometry>
+      <material name="silver"/>
+    </visual>
+    <collision>
+      <geometry>
+        <box size="0.15 0.3 0.005"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="0.5"/>
+      <inertia ixx="0.0004" ixy="0" ixz="0" iyy="0.0001" iyz="0" izz="0.0004"/>
+    </inertial>
+  </link>
+  <joint name="load_cell_joint" type="fixed">
+    <parent link="conveyor_link"/>
+    <child link="load_cell_link"/>
+    <!-- Positioned just before the camera inspection zone -->
+    <origin xyz="0.1 0 ${conveyor_height/2 + 0.003}" rpy="0 0 0"/>
   </joint>
 
   <!-- ==================== SERVO FLAP MECHANISM ==================== -->
@@ -357,11 +441,35 @@
     <origin xyz="${conveyor_length/2 + 0.2} ${conveyor_width/2 + bin_depth/2 + 0.05} ${bin_height/2}" rpy="0 0 0"/>
   </joint>
 
+  <!-- Reject bin (front center — for anomalous weight objects) -->
+  <link name="reject_bin_link">
+    <visual>
+      <geometry>
+        <box size="${bin_width} ${bin_depth} ${bin_height}"/>
+      </geometry>
+      <material name="red"/>
+    </visual>
+    <collision>
+      <geometry>
+        <box size="${bin_width} ${bin_depth} ${bin_height}"/>
+      </geometry>
+    </collision>
+    <inertial>
+      <mass value="2.0"/>
+      <inertia ixx="0.01" ixy="0" ixz="0" iyy="0.01" iyz="0" izz="0.01"/>
+    </inertial>
+  </link>
+  <joint name="reject_bin_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="reject_bin_link"/>
+    <origin xyz="${conveyor_length/2 + 0.55} 0 ${bin_height/2}" rpy="0 0 0"/>
+  </joint>
+
   <!-- ==================== GAZEBO PLUGINS ==================== -->
 
-  <!-- Camera sensor for Gazebo -->
+  <!-- Top camera sensor for Gazebo -->
   <gazebo reference="camera_link">
-    <sensor name="camera_sensor" type="camera">
+    <sensor name="top_camera_sensor" type="camera">
       <always_on>true</always_on>
       <update_rate>30.0</update_rate>
       <topic>camera/image_raw</topic>
@@ -378,6 +486,51 @@
         </clip>
       </camera>
     </sensor>
+  </gazebo>
+
+  <!-- Side camera sensor for Gazebo -->
+  <gazebo reference="side_camera_link">
+    <sensor name="side_camera_sensor" type="camera">
+      <always_on>true</always_on>
+      <update_rate>30.0</update_rate>
+      <topic>side_camera/image_raw</topic>
+      <camera>
+        <horizontal_fov>1.089</horizontal_fov>
+        <image>
+          <width>640</width>
+          <height>480</height>
+          <format>R8G8B8</format>
+        </image>
+        <clip>
+          <near>0.05</near>
+          <far>8.0</far>
+        </clip>
+      </camera>
+    </sensor>
+  </gazebo>
+
+  <!-- Load cell — simulated via Gazebo contact sensor -->
+  <gazebo reference="load_cell_link">
+    <sensor name="load_cell_contact" type="contact">
+      <always_on>true</always_on>
+      <update_rate>30.0</update_rate>
+      <topic>load_cell/contact</topic>
+      <contact>
+        <collision>load_cell_link_collision</collision>
+      </contact>
+    </sensor>
+    <material>
+      <ambient>0.75 0.75 0.75 1</ambient>
+      <diffuse>0.75 0.75 0.75 1</diffuse>
+    </material>
+  </gazebo>
+
+  <!-- Reject bin color -->
+  <gazebo reference="reject_bin_link">
+    <material>
+      <ambient>0.85 0.15 0.15 1</ambient>
+      <diffuse>0.85 0.15 0.15 1</diffuse>
+    </material>
   </gazebo>
 
   <!-- Gazebo material colors -->

@@ -1,27 +1,56 @@
 # 🤖 Plastic and Food Waste Segregation Robot
 
-A **ROS2 Lyrical Luth + Gazebo Jetty** simulation of an AI-powered waste sorting conveyor system using **YOLOv11** computer vision.
+A **ROS2 Lyrical Luth + Gazebo Jetty** simulation of an AI-powered waste sorting conveyor system using **YOLOv11** computer vision with **dual-camera fusion** and **weight-based anomaly detection**.
 
 ## 🎯 Overview
 
 This project simulates a conveyor-belt waste sorting robot that:
-1. **Detects** waste objects using a camera + YOLOv11
-2. **Classifies** them as `plastic`, `food`, or `unknown`
-3. **Sorts** them into the correct bin using a servo-controlled flap
+1. **Detects** waste objects using **two cameras** (top + side) + YOLOv11
+2. **Weighs** objects using a simulated load cell sensor
+3. **Fuses** multi-camera vision with weight data for robust classification
+4. **Sorts** them into the correct bin (Plastic / Food / Reject) using a servo flap
 
 ```
-Camera → YOLO Detection → Classification → Servo Flap → Correct Bin
+Top Camera ─┐
+            ├→ AI Fusion → Weight Check → Sorting Decision
+Side Camera ┘        ↑
+                 Load Cell
+```
+
+## ⭐ Novelty Features
+
+### 1. Multi-Camera Waste Inspection ⭐⭐⭐⭐⭐
+Two cameras provide complementary views:
+- **Top RGB camera** — overhead view for shape/color detection
+- **Side RGB camera** — lateral view to catch stacked/hidden objects
+
+Confidence-weighted voting fuses both detections, improving accuracy over single-camera systems.
+
+### 2. Weight + Vision Fusion ⭐⭐⭐⭐☆
+Combines computer vision with physical weight sensing:
+- YOLO detects "plastic bottle"
+- Load cell measures 700g (normal empty bottle: 30–60g)
+- System infers: **bottle filled with liquid → reject bin**
+
+```
+Plastic Detected
+       ↓
+  Weight Check
+       ↓
+  Too Heavy?
+       ↓
+ Drain/Reject Bin
 ```
 
 ## 📦 Packages
 
 | Package | Description |
 |---------|-------------|
-| `waste_interfaces` | Custom ROS2 messages (`WasteDetection`, `SortingCommand`) |
-| `waste_robot_description` | URDF/Xacro robot model (camera, servo flap, bins) |
-| `waste_robot_gazebo` | Gazebo world, waste object models, spawner |
-| `waste_detection` | YOLOv11 detection + mock fallback node |
-| `waste_sorting_controller` | Servo flap control logic |
+| `waste_interfaces` | Custom messages (`WasteDetection`, `FusedDetection`, `WeightMeasurement`, `SortingCommand`) |
+| `waste_robot_description` | URDF/Xacro robot model (dual cameras, servo flap, load cell, 3 bins) |
+| `waste_robot_gazebo` | Gazebo world, waste object models (Fuel + custom), spawner |
+| `waste_detection` | YOLOv11 + mock detection, sensor fusion, load cell simulator |
+| `waste_sorting_controller` | Servo flap control with fusion + weight anomaly handling |
 | `waste_bringup` | Unified launch files |
 
 ## 🛠️ Requirements
@@ -44,10 +73,10 @@ cd waste_robot_ws
 colcon build --symlink-install
 source install/setup.bash
 
-# 3. Launch (with mock detection)
+# 3. Launch with fusion enabled (mock detection)
 ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=true
 
-# 4. Launch (with real YOLO — requires trained model)
+# 4. Launch with real YOLO (requires trained model)
 ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=false
 ```
 
@@ -63,27 +92,32 @@ See [WALKTHROUGH.md](WALKTHROUGH.md) for full details.
 
 ```
  ___________________________
-|                           |
-|        Camera             |
+|        Top Camera         |
 |___________________________|
         │
-   Conveyor Belt
+   ┌─ Side Camera
+   │
+   Conveyor Belt + Load Cell
 ========================
           ▼
     Servo Flap
-      /   \
-Plastic  Food
- Bin      Bin
+    /    |    \
+Plastic  Reject  Food
+ Bin     Bin     Bin
 ```
 
 ## 📡 ROS2 Topics
 
-| Topic | Type | Direction |
-|-------|------|-----------|
-| `/camera/image_raw` | `sensor_msgs/Image` | Gazebo → ROS2 |
-| `/detected_objects` | `waste_interfaces/WasteDetection` | Detection → Sorting |
-| `/servo_position_controller/commands` | `std_msgs/Float64MultiArray` | Sorting → Gazebo |
-| `/joint_states` | `sensor_msgs/JointState` | Gazebo → ROS2 |
+| Topic | Type | Description |
+|-------|------|-------------|
+| `/camera/image_raw` | `sensor_msgs/Image` | Top camera feed |
+| `/side_camera/image_raw` | `sensor_msgs/Image` | Side camera feed |
+| `/top_camera/detected_objects` | `WasteDetection` | Top camera detections |
+| `/side_camera/detected_objects` | `WasteDetection` | Side camera detections |
+| `/load_cell/weight` | `WeightMeasurement` | Weight sensor data |
+| `/fused_detection` | `FusedDetection` | Fused multi-sensor decision |
+| `/detected_objects` | `WasteDetection` | Legacy single-camera output |
+| `/servo_position_controller/commands` | `Float64MultiArray` | Servo commands |
 
 ## 📄 License
 

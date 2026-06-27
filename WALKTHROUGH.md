@@ -2,99 +2,109 @@
 
 ## What Was Built
 
-A complete **ROS2 Lyrical Luth + Gazebo Jetty** waste sorting robot simulation workspace with **47 files** across **6 packages**.
+A complete **ROS2 Lyrical Luth + Gazebo Jetty** waste sorting robot simulation with **dual-camera AI fusion** and **weight-based anomaly detection**.
 
 ### Architecture
 
 ```mermaid
 graph LR
     subgraph Gazebo Jetty
-        A[Camera Sensor] --> B[gz topic]
+        A[Top Camera] --> B1[gz topic /camera]
+        A2[Side Camera] --> B2[gz topic /side_camera]
+        LC[Load Cell] --> B3[gz contact]
         C[Waste Objects] --> D[Conveyor]
         E[Servo Flap] --> F[Plastic Bin]
         E --> G[Food Bin]
+        E --> R[Reject Bin]
     end
     
-    subgraph ROS2 Nodes
-        B --> H[ros_gz_bridge]
-        H --> I["/camera/image_raw"]
-        I --> J[waste_detection_node]
-        J --> K["/detected_objects"]
-        K --> L[sorting_node]
-        L --> M["/servo_controller"]
-        M --> E
+    subgraph ROS2 Detection
+        B1 --> H1[Top Detection Node]
+        B2 --> H2[Side Detection Node]
+        B3 --> H3[Load Cell Sim]
     end
     
-    N[waste_spawner] --> C
+    subgraph Sensor Fusion - NOVELTY
+        H1 --> FN[Fusion Node]
+        H2 --> FN
+        H3 --> FN
+        FN --> K["/fused_detection"]
+    end
+    
+    K --> L[Sorting Node]
+    L --> M[Servo Controller]
+    M --> E
+    
+    N[Waste Spawner] --> C
 ```
 
-### Packages Created
+### Packages
 
-| # | Package | Type | Files | Purpose |
-|---|---------|------|-------|---------|
-| 1 | `waste_interfaces` | ament_cmake | 4 | Custom messages (`WasteDetection`, `SortingCommand`) |
-| 2 | `waste_robot_description` | ament_cmake | 7 | URDF/Xacro robot model with camera, servo, bins |
-| 3 | `waste_robot_gazebo` | ament_cmake | 17 | SDF world, 5 custom models, Fuel refs, spawner, bridge |
-| 4 | `waste_detection` | ament_python | 9 | YOLOv11 + mock detection nodes |
-| 5 | `waste_sorting_controller` | ament_python | 7 | Servo flap control logic |
-| 6 | `waste_bringup` | ament_cmake | 4 | Unified launch orchestration |
+| # | Package | Files | Purpose |
+|---|---------|-------|---------|
+| 1 | `waste_interfaces` | 6 | Messages: `WasteDetection`, `SortingCommand`, `WeightMeasurement`, `FusedDetection` |
+| 2 | `waste_robot_description` | 7 | URDF with dual cameras, load cell, servo, 3 bins |
+| 3 | `waste_robot_gazebo` | 17 | SDF world, Fuel models, spawner, bridge |
+| 4 | `waste_detection` | 11 | YOLO + mock + sensor fusion + load cell sim |
+| 5 | `waste_sorting_controller` | 7 | Servo control with fusion + reject support |
+| 6 | `waste_bringup` | 4 | Unified launch |
+
+---
+
+## Novelty Features
+
+### Multi-Camera Fusion
+- **Top camera**: Overhead RGB view — best for flat objects, shape detection
+- **Side camera**: Lateral RGB view — catches stacked/occluded objects
+- **Fusion**: Confidence-weighted voting (top=60%, side=40%) with agreement bonus
+- When cameras disagree, the higher-scoring one wins with a confidence penalty
+
+### Weight + Vision Fusion
+- Load cell measures object weight on the conveyor
+- Known weight profiles per waste type (e.g., empty plastic bottle: 30-60g)
+- If measured weight exceeds 3× the expected max → **weight anomaly**
+- Anomalous objects go to **reject bin** instead of recycling
+- Example: YOLO says "plastic bottle" (30g expected), load cell reads 700g → filled with liquid → reject
 
 ---
 
 ## How to Build
 
 ```bash
-# 1. Source ROS2
 source /opt/ros/lyrical/setup.bash
 
-# 2. Install dependencies
 sudo apt install \
-  ros-lyrical-ros-gz \
-  ros-lyrical-gz-ros2-control \
-  ros-lyrical-ros2-control \
-  ros-lyrical-ros2-controllers \
-  ros-lyrical-robot-state-publisher \
-  ros-lyrical-joint-state-publisher \
-  ros-lyrical-joint-state-publisher-gui \
-  ros-lyrical-xacro \
-  ros-lyrical-cv-bridge \
-  ros-lyrical-rviz2
+  ros-lyrical-ros-gz ros-lyrical-gz-ros2-control \
+  ros-lyrical-ros2-control ros-lyrical-ros2-controllers \
+  ros-lyrical-robot-state-publisher ros-lyrical-xacro \
+  ros-lyrical-cv-bridge ros-lyrical-rviz2 \
+  ros-lyrical-joint-state-publisher ros-lyrical-joint-state-publisher-gui
 
-# 3. Build
 cd ~/Food/waste_robot_ws
 colcon build --symlink-install
-
-# 4. Source workspace
 source install/setup.bash
 ```
 
 ## How to Run
 
-### Full Simulation (with mock detection)
 ```bash
+# Full simulation with fusion (mock detection)
 ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=true
-```
 
-### Full Simulation (with real YOLO)
-```bash
-# First place best.pt in waste_detection/model/
+# Full simulation with real YOLO
 ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=false
-```
 
-### RViz Only (for monitoring)
-```bash
+# RViz monitoring
 ros2 launch waste_bringup rviz.launch.py
-```
 
-### URDF Preview (no Gazebo)
-```bash
+# URDF preview only
 ros2 launch waste_robot_description display.launch.py
 ```
 
 ## How to Train YOLOv11
 
 1. Go to [universe.roboflow.com](https://universe.roboflow.com/) → search "waste classification"
-2. Fork a dataset → export as "YOLOv11 PyTorch"
+2. Fork dataset → export as "YOLOv11 PyTorch"
 3. Train:
    ```bash
    pip install ultralytics
@@ -104,9 +114,10 @@ ros2 launch waste_robot_description display.launch.py
 
 ## Key Design Decisions
 
-- **Servo flap** instead of robotic arm — simpler physics, more reliable in simulation
-- **Gazebo Fuel** for food models (Apple, Banana, Orange) — auto-downloaded, realistic meshes
-- **Custom SDF** for plastic items — Fuel doesn't have waste-specific models
-- **Mock detection node** — allows full pipeline testing without YOLO training
-- **Staggered launch delays** — ensures Gazebo, controllers, and camera are ready before detection starts
-- **gz_ros2_control + ForwardCommandController** — simplest position control for a single servo joint
+- **Dual cameras** for robustness against occlusion and stacking
+- **Weight sensor** to catch contaminated recyclables (filled bottles, etc.)
+- **Reject bin** as third output for anomalous objects
+- **Servo flap** instead of robotic arm — simpler physics
+- **Gazebo Fuel** models for realistic food items (Apple, Banana, Orange)
+- **Mock detection** allows full pipeline testing without YOLO
+- **Staggered launch delays** ensure proper startup ordering
