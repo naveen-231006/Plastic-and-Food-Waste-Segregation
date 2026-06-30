@@ -38,7 +38,12 @@ def generate_launch_description():
 
     use_mock_arg = DeclareLaunchArgument(
         'use_mock', default_value='true',
-        description='Use mock detection (true) or real YOLO (false)',
+        description='Use mock detection (true) or real model (false)',
+    )
+
+    use_trt_arg = DeclareLaunchArgument(
+        'use_trt', default_value='false',
+        description='Use TensorRT engine instead of PyTorch (when use_mock is false)',
     )
 
     spawn_rate_arg = DeclareLaunchArgument(
@@ -71,6 +76,7 @@ def generate_launch_description():
         ),
         launch_arguments={
             'use_mock': LaunchConfiguration('use_mock'),
+            'use_trt': LaunchConfiguration('use_trt'),
         }.items(),
     )
     delayed_detection = TimerAction(
@@ -112,6 +118,7 @@ def generate_launch_description():
     return LaunchDescription([
         gui_arg,
         use_mock_arg,
+        use_trt_arg,
         spawn_rate_arg,
         set_gz_resource_path,
         simulation_launch,

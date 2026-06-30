@@ -78,15 +78,24 @@ ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=true
 
 # 4. Launch with real YOLO (requires trained model)
 ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=false
+
+# 5. Launch with TensorRT (fastest — requires exported engine)
+ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=false use_trt:=true
 ```
 
 ## 🧠 YOLOv11 Training
 
 1. Get dataset from [Roboflow Universe](https://universe.roboflow.com/) — search "waste classification"
-2. Train: `yolo task=detect mode=train model=yolo11n.pt data=data.yaml epochs=100 imgsz=640`
-3. Place `best.pt` in `src/waste_detection/model/`
+2. Prepare & train:
+   ```bash
+   cd training/
+   python3 prepare_dataset.py --local ./dataset
+   bash train.sh
+   ```
+3. Model is auto-copied to `src/waste_detection/model/best.pt`
+4. Optional TensorRT export: `bash training/export_tensorrt.sh`
 
-See [WALKTHROUGH.md](WALKTHROUGH.md) for full details.
+See [training/README.md](training/README.md) for the full guide.
 
 ## 📐 Robot Design
 

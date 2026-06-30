@@ -17,6 +17,10 @@ dist/
 *.onnx
 *.engine
 
+# Training artifacts
+training/dataset/
+training/runs/
+
 # IDE
 .vscode/
 .idea/

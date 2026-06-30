@@ -45,7 +45,7 @@ graph LR
 | 1 | `waste_interfaces` | 6 | Messages: `WasteDetection`, `SortingCommand`, `WeightMeasurement`, `FusedDetection` |
 | 2 | `waste_robot_description` | 7 | URDF with dual cameras, load cell, servo, 3 bins |
 | 3 | `waste_robot_gazebo` | 17 | SDF world, Fuel models, spawner, bridge |
-| 4 | `waste_detection` | 11 | YOLO + mock + sensor fusion + load cell sim |
+| 4 | `waste_detection` | 12 | YOLO + TensorRT + mock + sensor fusion + load cell sim |
 | 5 | `waste_sorting_controller` | 7 | Servo control with fusion + reject support |
 | 6 | `waste_bringup` | 4 | Unified launch |
 
@@ -88,11 +88,14 @@ source install/setup.bash
 ## How to Run
 
 ```bash
-# Full simulation with fusion (mock detection)
+# Full simulation with fusion (mock detection — no model needed)
 ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=true
 
-# Full simulation with real YOLO
+# Full simulation with real YOLO (PyTorch — requires best.pt)
 ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=false
+
+# Full simulation with TensorRT (fastest — requires best.engine)
+ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=false use_trt:=true
 
 # RViz monitoring
 ros2 launch waste_bringup rviz.launch.py
@@ -103,14 +106,26 @@ ros2 launch waste_robot_description display.launch.py
 
 ## How to Train YOLOv11
 
+### Quick Method
+
 1. Go to [universe.roboflow.com](https://universe.roboflow.com/) → search "waste classification"
-2. Fork dataset → export as "YOLOv11 PyTorch"
-3. Train:
+2. Fork dataset → export as "YOLOv11 PyTorch" → extract to `training/dataset/`
+3. Prepare and train:
    ```bash
-   pip install ultralytics
-   yolo task=detect mode=train model=yolo11n.pt data=data.yaml epochs=100 imgsz=640
+   cd training/
+   python3 prepare_dataset.py --local ./dataset
+   bash train.sh
    ```
-4. Copy `runs/detect/train/weights/best.pt` → `waste_detection/model/best.pt`
+4. Model is auto-copied to `waste_detection/model/best.pt`
+
+### TensorRT Export (Optional — 2–5× speedup)
+
+```bash
+bash training/export_tensorrt.sh
+bash training/benchmark.sh   # Compare PyTorch vs TensorRT speed
+```
+
+See [training/README.md](training/README.md) for the full guide including Google Colab instructions.
 
 ## Key Design Decisions
 

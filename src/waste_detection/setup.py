@@ -28,6 +28,7 @@ setup(
     entry_points={
         'console_scripts': [
             'yolo_detection_node = waste_detection.yolo_detection_node:main',
+            'trt_detection_node = waste_detection.trt_detection_node:main',
             'mock_detection_node = waste_detection.mock_detection_node:main',
             'sensor_fusion_node = waste_detection.sensor_fusion_node:main',
             'load_cell_sim_node = waste_detection.load_cell_sim_node:main',
