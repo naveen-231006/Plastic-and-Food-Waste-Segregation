@@ -14,6 +14,7 @@ import os
 from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
+    ExecuteProcess,
     IncludeLaunchDescription,
     TimerAction,
     SetEnvironmentVariable,
@@ -96,19 +97,11 @@ def generate_launch_description():
     )
 
     # ==================== 4. WASTE SPAWNER (delayed) ====================
-    waste_spawner = Node(
-        package='waste_robot_gazebo',
-        executable='waste_spawner.py',
-        name='waste_spawner_node',
+    # waste_spawner.py is a script in a CMake package, so use ExecuteProcess
+    spawner_script = os.path.join(pkg_gazebo, 'scripts', 'waste_spawner.py')
+    waste_spawner = ExecuteProcess(
+        cmd=['python3', spawner_script],
         output='screen',
-        parameters=[{
-            'spawn_rate': LaunchConfiguration('spawn_rate'),
-            'conveyor_speed': 0.3,
-            'spawn_x': -0.8,
-            'spawn_z': 0.7,
-            'world_name': 'waste_sorting_world',
-        }],
-        prefix=['python3 '],
     )
     delayed_spawner = TimerAction(
         period=15.0,  # Wait for everything to stabilize

@@ -1,6 +1,13 @@
 # ros_gz_bridge configuration for waste sorting simulation
 # Bridges Gazebo Jetty topics to ROS2 topics
 
+# Clock (required for sim time)
+- gz_topic_name: "/clock"
+  ros_topic_name: "/clock"
+  ros_type_name: "rosgraph_msgs/msg/Clock"
+  gz_type_name: "gz.msgs.Clock"
+  direction: GZ_TO_ROS
+
 # Top camera (primary — overhead view)
 - gz_topic_name: "/camera/image_raw"
   ros_topic_name: "/camera/image_raw"
@@ -33,4 +40,3 @@
   ros_type_name: "ros_gz_interfaces/msg/Contacts"
   gz_type_name: "gz.msgs.Contacts"
   direction: GZ_TO_ROS
-

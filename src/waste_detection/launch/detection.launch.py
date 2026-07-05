@@ -36,9 +36,11 @@ def _resolve_detection_nodes(context, *args, **kwargs):
             executable='mock_detection_node',
             name='top_camera_detection_node',
             output='screen',
-            parameters=[{'detection_rate': 1.0}],
+            parameters=[{
+                'detection_rate': 1.0,
+                'image_topic': '/camera/image_raw',
+            }],
             remappings=[
-                ('/camera/image_raw', '/camera/image_raw'),
                 ('/detected_objects', '/top_camera/detected_objects'),
             ],
         ))
@@ -47,9 +49,11 @@ def _resolve_detection_nodes(context, *args, **kwargs):
             executable='mock_detection_node',
             name='side_camera_detection_node',
             output='screen',
-            parameters=[{'detection_rate': 1.0}],
+            parameters=[{
+                'detection_rate': 1.0,
+                'image_topic': '/side_camera/image_raw',
+            }],
             remappings=[
-                ('/camera/image_raw', '/side_camera/image_raw'),
                 ('/detected_objects', '/side_camera/detected_objects'),
             ],
         ))
@@ -58,7 +62,10 @@ def _resolve_detection_nodes(context, *args, **kwargs):
             executable='mock_detection_node',
             name='waste_detection_node',
             output='screen',
-            parameters=[{'detection_rate': 1.0}],
+            parameters=[{
+                'detection_rate': 1.0,
+                'image_topic': '/camera/image_raw',
+            }],
         ))
 
     elif use_trt == 'true':

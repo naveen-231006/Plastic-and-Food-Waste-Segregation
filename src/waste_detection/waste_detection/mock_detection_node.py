@@ -2,9 +2,12 @@
 """
 Mock Waste Detection Node
 
-A testing fallback that simulates YOLO detection by using simple
-OpenCV color thresholding and assigning random waste categories.
-This allows the full pipeline to work without a trained model.
+Simulates YOLO detection by publishing random detections on a timer.
+Works WITHOUT camera images — suitable for testing on machines without
+GPU rendering in Gazebo.
+
+Also subscribes to camera images and does color-based detection when
+images are available.
 """
 
 import random
@@ -12,7 +15,12 @@ import random
 import rclpy
 from rclpy.node import Node
 from sensor_msgs.msg import Image
-from cv_bridge import CvBridge
+
+try:
+    from cv_bridge import CvBridge
+    CVBRIDGE_AVAILABLE = True
+except ImportError:
+    CVBRIDGE_AVAILABLE = False
 
 try:
     import cv2
@@ -37,19 +45,14 @@ class MockDetectionNode(Node):
         super().__init__('mock_detection_node')
 
         self.declare_parameter('detection_rate', 1.0)  # detections per second max
+        self.declare_parameter('image_topic', '/camera/image_raw')
         self.detection_rate = self.get_parameter('detection_rate').value
+        image_topic = self.get_parameter('image_topic').value
 
-        self.bridge = CvBridge()
+        self.bridge = CvBridge() if CVBRIDGE_AVAILABLE else None
         self.last_detection_time = self.get_clock().now()
         self.frame_count = 0
-
-        # Subscriber
-        self.image_sub = self.create_subscription(
-            Image,
-            '/camera/image_raw',
-            self.image_callback,
-            10,
-        )
+        self.has_received_image = False
 
         # Publisher
         if WasteDetection is not None:
@@ -62,6 +65,18 @@ class MockDetectionNode(Node):
             self.detection_pub = None
             self.get_logger().error('waste_interfaces not found!')
 
+        # Subscriber for camera images (optional)
+        self.image_sub = self.create_subscription(
+            Image,
+            image_topic,
+            self.image_callback,
+            10,
+        )
+
+        # Timer-based fallback: publish detections every 3 seconds
+        # even if no camera images arrive (common on laptops without GPU)
+        self.timer = self.create_timer(3.0, self.timer_detection_callback)
+
         self.get_logger().info(
             'Mock Detection Node started (no YOLO model required)'
         )
@@ -71,6 +86,8 @@ class MockDetectionNode(Node):
         if self.detection_pub is None:
             return
 
+        self.has_received_image = True
+
         # Rate limiting
         current_time = self.get_clock().now()
         elapsed = (current_time - self.last_detection_time).nanoseconds / 1e9
@@ -79,39 +96,71 @@ class MockDetectionNode(Node):
 
         self.frame_count += 1
 
-        try:
-            cv_image = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
-        except Exception as e:
-            self.get_logger().error(f'cv_bridge error: {e}')
+        if self.bridge and CV2_AVAILABLE:
+            try:
+                cv_image = self.bridge.imgmsg_to_cv2(msg, desired_encoding='bgr8')
+                detected = self._detect_by_color(cv_image)
+                if detected:
+                    waste_type, bbox, confidence = detected
+                    self._publish_detection(msg.header, waste_type, confidence, bbox)
+                    return
+            except Exception as e:
+                self.get_logger().debug(f'cv_bridge error: {e}')
+
+        # Fallback: random detection
+        self._publish_random_detection(msg.header)
+
+    def timer_detection_callback(self):
+        """Publish detections on timer when no camera images arrive."""
+        if self.detection_pub is None:
             return
 
-        if not CV2_AVAILABLE:
-            # Without OpenCV, just publish random detections periodically
-            self._publish_random_detection(msg)
+        # Skip if we're getting real images
+        if self.has_received_image:
             return
 
-        # Simple object detection via color analysis
-        detected = self._detect_by_color(cv_image)
+        from builtin_interfaces.msg import Time
+        from std_msgs.msg import Header
+        header = Header()
+        header.stamp = self.get_clock().now().to_msg()
+        header.frame_id = 'camera_link'
 
-        if detected:
-            waste_type, bbox, confidence = detected
+        self._publish_random_detection(header)
 
-            det_msg = WasteDetection()
-            det_msg.header = msg.header
-            det_msg.waste_type = waste_type
-            det_msg.confidence = confidence
-            det_msg.bbox_x = bbox[0]
-            det_msg.bbox_y = bbox[1]
-            det_msg.bbox_width = bbox[2]
-            det_msg.bbox_height = bbox[3]
+    def _publish_detection(self, header, waste_type, confidence, bbox):
+        """Publish a detection message."""
+        det_msg = WasteDetection()
+        det_msg.header = header
+        det_msg.waste_type = waste_type
+        det_msg.confidence = confidence
+        det_msg.bbox_x = bbox[0]
+        det_msg.bbox_y = bbox[1]
+        det_msg.bbox_width = bbox[2]
+        det_msg.bbox_height = bbox[3]
 
-            self.detection_pub.publish(det_msg)
-            self.last_detection_time = current_time
+        self.detection_pub.publish(det_msg)
+        self.last_detection_time = self.get_clock().now()
 
-            self.get_logger().info(
-                f'[MOCK] Detected: {waste_type} (conf: {confidence:.2f}) '
-                f'at ({bbox[0]}, {bbox[1]})'
-            )
+        self.get_logger().info(
+            f'[MOCK] Detected: {waste_type} (conf: {confidence:.2f}) '
+            f'at ({bbox[0]}, {bbox[1]})'
+        )
+
+    def _publish_random_detection(self, header):
+        """Publish a random detection."""
+        waste_type = random.choices(
+            self.WASTE_TYPES, weights=self.WASTE_WEIGHTS, k=1
+        )[0]
+
+        confidence = random.uniform(0.5, 0.95)
+        bbox = (
+            random.randint(100, 400),
+            random.randint(100, 300),
+            random.randint(50, 150),
+            random.randint(50, 150),
+        )
+
+        self._publish_detection(header, waste_type, confidence, bbox)
 
     def _detect_by_color(self, image):
         """Simple color-based object detection using HSV thresholding."""
@@ -119,7 +168,6 @@ class MockDetectionNode(Node):
         h, w = image.shape[:2]
 
         # Look for non-grey/non-white objects (potential waste items)
-        # Mask out the background (conveyor is grey)
         lower_sat = np.array([0, 40, 40])
         upper_sat = np.array([180, 255, 255])
         mask = cv2.inRange(hsv, lower_sat, upper_sat)
@@ -146,16 +194,12 @@ class MockDetectionNode(Node):
         mean_hue = np.mean(roi_hsv[:, :, 0])
 
         if mean_hue < 15 or mean_hue > 165:
-            # Red-ish → could be apple, food
             waste_type = 'food'
         elif 15 <= mean_hue < 35:
-            # Yellow/Orange → banana, orange, food
             waste_type = 'food'
         elif 90 <= mean_hue < 130:
-            # Blue → plastic bottle/cup
             waste_type = 'plastic'
         else:
-            # Assign randomly
             waste_type = random.choices(
                 self.WASTE_TYPES, weights=self.WASTE_WEIGHTS, k=1
             )[0]
@@ -163,29 +207,6 @@ class MockDetectionNode(Node):
         confidence = min(0.5 + (area / (h * w)) * 5.0, 0.95)
 
         return waste_type, (x, y, bw, bh), confidence
-
-    def _publish_random_detection(self, msg):
-        """Publish a random detection when OpenCV is not available."""
-        waste_type = random.choices(
-            self.WASTE_TYPES, weights=self.WASTE_WEIGHTS, k=1
-        )[0]
-
-        det_msg = WasteDetection()
-        det_msg.header = msg.header
-        det_msg.waste_type = waste_type
-        det_msg.confidence = random.uniform(0.5, 0.95)
-        det_msg.bbox_x = random.randint(100, 400)
-        det_msg.bbox_y = random.randint(100, 300)
-        det_msg.bbox_width = random.randint(50, 150)
-        det_msg.bbox_height = random.randint(50, 150)
-
-        self.detection_pub.publish(det_msg)
-        self.last_detection_time = self.get_clock().now()
-
-        self.get_logger().info(
-            f'[MOCK-RANDOM] Detected: {waste_type} '
-            f'(conf: {det_msg.confidence:.2f})'
-        )
 
 
 def main(args=None):

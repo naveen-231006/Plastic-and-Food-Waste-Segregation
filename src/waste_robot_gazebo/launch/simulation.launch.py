@@ -96,7 +96,7 @@ def generate_launch_description():
     servo_controller_spawner = Node(
         package='controller_manager',
         executable='spawner',
-        arguments=['servo_position_controller'],
+        arguments=['servo_position_controller', '--param-file', controllers_yaml],
         output='screen',
     )
 
