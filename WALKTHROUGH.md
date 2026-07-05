@@ -41,7 +41,7 @@ graph LR
 ### Packages
 
 | # | Package | Files | Purpose |
-|---|---------|-------|---------|
+|---|---------|-------|---------| 
 | 1 | `waste_interfaces` | 6 | Messages: `WasteDetection`, `SortingCommand`, `WeightMeasurement`, `FusedDetection` |
 | 2 | `waste_robot_description` | 7 | URDF with dual cameras, load cell, servo, 3 bins |
 | 3 | `waste_robot_gazebo` | 17 | SDF world, Fuel models, spawner, bridge |
@@ -65,6 +65,13 @@ graph LR
 - If measured weight exceeds 3× the expected max → **weight anomaly**
 - Anomalous objects go to **reject bin** instead of recycling
 - Example: YOLO says "plastic bottle" (30g expected), load cell reads 700g → filled with liquid → reject
+
+### Three Detection Backends
+| Mode | Launch Flags | Model Required |
+|------|-------------|----------------|
+| Mock detection | `use_mock:=true` | None |
+| YOLO PyTorch | `use_mock:=false` | `best.pt` |
+| TensorRT engine | `use_mock:=false use_trt:=true` | `best.engine` |
 
 ---
 
@@ -97,7 +104,7 @@ ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=false
 # Full simulation with TensorRT (fastest — requires best.engine)
 ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=false use_trt:=true
 
-# RViz monitoring
+# RViz monitoring (shows both cameras + robot model)
 ros2 launch waste_bringup rviz.launch.py
 
 # URDF preview only
@@ -135,4 +142,6 @@ See [training/README.md](training/README.md) for the full guide including Google
 - **Servo flap** instead of robotic arm — simpler physics
 - **Gazebo Fuel** models for realistic food items (Apple, Banana, Orange)
 - **Mock detection** allows full pipeline testing without YOLO
+- **TensorRT support** for deployment on resource-constrained hardware
 - **Staggered launch delays** ensure proper startup ordering
+- **OpaqueFunction** for clean tri-state detection mode selection in launch

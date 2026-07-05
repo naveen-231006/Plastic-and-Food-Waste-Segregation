@@ -12,16 +12,12 @@ from launch import LaunchDescription
 from launch.actions import (
     DeclareLaunchArgument,
     IncludeLaunchDescription,
-    ExecuteProcess,
-    RegisterEventHandler,
+    SetEnvironmentVariable,
     TimerAction,
 )
-from launch.event_handlers import OnProcessExit
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
-from launch.conditions import IfCondition
+from launch.substitutions import Command, LaunchConfiguration
 from launch_ros.actions import Node
-from launch_ros.substitutions import FindPackageShare
 from ament_index_python.packages import get_package_share_directory
 
 
@@ -118,10 +114,10 @@ def generate_launch_description():
     return LaunchDescription([
         gui_arg,
 
-        # Set environment for local models
-        ExecuteProcess(
-            cmd=['bash', '-c', f'export GZ_SIM_RESOURCE_PATH=$GZ_SIM_RESOURCE_PATH:{models_path}'],
-            output='screen',
+        # Set environment for local Gazebo models
+        SetEnvironmentVariable(
+            'GZ_SIM_RESOURCE_PATH',
+            models_path,
         ),
 
         gazebo,

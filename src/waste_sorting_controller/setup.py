@@ -18,8 +18,8 @@ setup(
     ],
     install_requires=['setuptools'],
     zip_safe=True,
-    maintainer='user',
-    maintainer_email='user@todo.todo',
+    maintainer='naveen-231006',
+    maintainer_email='naveen231006@gmail.com',
     description='Waste sorting servo flap controller',
     license='Apache-2.0',
     entry_points={

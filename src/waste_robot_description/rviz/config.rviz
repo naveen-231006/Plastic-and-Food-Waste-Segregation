@@ -35,10 +35,18 @@ Visualization Manager:
       Show Axes: true
       Show Names: true
     - Class: rviz_default_plugins/Image
-      Name: Camera Image
+      Name: Top Camera
       Enabled: true
       Topic:
         Value: /camera/image_raw
+      Max Value: 1
+      Min Value: 0
+      Normalize Range: true
+    - Class: rviz_default_plugins/Image
+      Name: Side Camera
+      Enabled: true
+      Topic:
+        Value: /side_camera/image_raw
       Max Value: 1
       Min Value: 0
       Normalize Range: true
@@ -50,6 +58,7 @@ Visualization Manager:
   Tools:
     - Class: rviz_default_plugins/MoveCamera
     - Class: rviz_default_plugins/FocusCamera
+    - Class: rviz_default_plugins/Measure
   Value: true
   Views:
     Current:
@@ -68,5 +77,5 @@ Visualization Manager:
       Target Frame: <Fixed Frame>
       Yaw: 0.8
 Window Geometry:
-  Height: 846
-  Width: 1280
+  Height: 900
+  Width: 1440

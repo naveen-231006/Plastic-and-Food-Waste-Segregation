@@ -1,6 +1,6 @@
 # 🤖 Plastic and Food Waste Segregation Robot
 
-A **ROS2 Lyrical Luth + Gazebo Jetty** simulation of an AI-powered waste sorting conveyor system using **YOLOv11** computer vision with **dual-camera fusion** and **weight-based anomaly detection**.
+A **ROS 2 Lyrical Luth + Gazebo Jetty** simulation of an AI-powered waste sorting conveyor system using **YOLOv11** computer vision with **dual-camera fusion** and **weight-based anomaly detection**.
 
 ## 🎯 Overview
 
@@ -42,6 +42,13 @@ Plastic Detected
  Drain/Reject Bin
 ```
 
+### 3. Three Detection Backends
+| Mode | Command | Requirements |
+|------|---------|--------------|
+| **Mock** | `use_mock:=true` | None (uses color thresholding) |
+| **YOLO PyTorch** | `use_mock:=false` | Trained `best.pt` model |
+| **TensorRT** | `use_mock:=false use_trt:=true` | Exported `best.engine` (2–5× faster) |
+
 ## 📦 Packages
 
 | Package | Description |
@@ -49,37 +56,127 @@ Plastic Detected
 | `waste_interfaces` | Custom messages (`WasteDetection`, `FusedDetection`, `WeightMeasurement`, `SortingCommand`) |
 | `waste_robot_description` | URDF/Xacro robot model (dual cameras, servo flap, load cell, 3 bins) |
 | `waste_robot_gazebo` | Gazebo world, waste object models (Fuel + custom), spawner |
-| `waste_detection` | YOLOv11 + mock detection, sensor fusion, load cell simulator |
+| `waste_detection` | YOLOv11 + TensorRT + mock detection, sensor fusion, load cell simulator |
 | `waste_sorting_controller` | Servo flap control with fusion + weight anomaly handling |
 | `waste_bringup` | Unified launch files |
 
+## 📁 Project Structure
+
+```
+waste_robot_ws/
+├── src/
+│   ├── waste_interfaces/           # Custom ROS 2 messages
+│   │   └── msg/
+│   │       ├── WasteDetection.msg
+│   │       ├── FusedDetection.msg
+│   │       ├── WeightMeasurement.msg
+│   │       └── SortingCommand.msg
+│   │
+│   ├── waste_robot_description/    # URDF robot model
+│   │   ├── urdf/
+│   │   │   ├── waste_robot.urdf.xacro
+│   │   │   └── materials.xacro
+│   │   ├── config/controllers.yaml
+│   │   ├── rviz/config.rviz
+│   │   └── launch/display.launch.py
+│   │
+│   ├── waste_robot_gazebo/         # Gazebo simulation
+│   │   ├── worlds/waste_sorting.sdf
+│   │   ├── models/                 # Custom SDF models
+│   │   │   ├── plastic_bottle/
+│   │   │   ├── plastic_cup/
+│   │   │   ├── food_box/
+│   │   │   ├── paper/
+│   │   │   └── unknown_object/
+│   │   ├── config/bridge.yaml
+│   │   ├── scripts/waste_spawner.py
+│   │   └── launch/simulation.launch.py
+│   │
+│   ├── waste_detection/            # AI detection pipeline
+│   │   ├── waste_detection/
+│   │   │   ├── yolo_detection_node.py
+│   │   │   ├── trt_detection_node.py
+│   │   │   ├── mock_detection_node.py
+│   │   │   ├── sensor_fusion_node.py
+│   │   │   └── load_cell_sim_node.py
+│   │   ├── model/                  # Place best.pt / best.engine here
+│   │   └── launch/detection.launch.py
+│   │
+│   ├── waste_sorting_controller/   # Servo control
+│   │   ├── waste_sorting_controller/
+│   │   │   └── sorting_node.py
+│   │   └── launch/sorting.launch.py
+│   │
+│   └── waste_bringup/              # Unified launch
+│       └── launch/
+│           ├── waste_sorting_full.launch.py
+│           └── rviz.launch.py
+│
+├── training/                       # YOLOv11 training pipeline
+│   ├── prepare_dataset.py
+│   ├── train.sh
+│   ├── export_tensorrt.sh
+│   ├── benchmark.sh
+│   └── README.md
+│
+├── README.md
+├── WALKTHROUGH.md
+├── LICENSE
+├── requirements.txt
+└── push_to_github.sh
+```
+
 ## 🛠️ Requirements
 
-- **ROS 2 Lyrical Luth** (Ubuntu 26.04)
+### System
+- **Ubuntu 26.04** (or compatible)
+- **ROS 2 Lyrical Luth**
 - **Gazebo Jetty**
-- Python 3.x
-- OpenCV
-- Ultralytics YOLOv11 (for real detection)
+- Python 3.10+
+
+### ROS 2 Packages
+```bash
+sudo apt install \
+  ros-lyrical-ros-gz \
+  ros-lyrical-gz-ros2-control \
+  ros-lyrical-ros2-control \
+  ros-lyrical-ros2-controllers \
+  ros-lyrical-robot-state-publisher \
+  ros-lyrical-xacro \
+  ros-lyrical-cv-bridge \
+  ros-lyrical-rviz2 \
+  ros-lyrical-joint-state-publisher \
+  ros-lyrical-joint-state-publisher-gui
+```
+
+### Python (for real YOLO detection)
+```bash
+pip install -r requirements.txt
+```
 
 ## 🚀 Quick Start
 
 ```bash
-# 1. Install dependencies
+# 1. Clone
+git clone https://github.com/naveen-231006/Plastic-and-Food-Waste-Segregation.git
+cd Plastic-and-Food-Waste-Segregation
+
+# 2. Install ROS 2 dependencies
 sudo apt install ros-lyrical-ros-gz ros-lyrical-gz-ros2-control \
   ros-lyrical-ros2-controllers ros-lyrical-xacro ros-lyrical-cv-bridge
 
-# 2. Build
-cd waste_robot_ws
+# 3. Build
+source /opt/ros/lyrical/setup.bash
 colcon build --symlink-install
 source install/setup.bash
 
-# 3. Launch with fusion enabled (mock detection)
+# 4. Launch with fusion enabled (mock detection — no model needed)
 ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=true
 
-# 4. Launch with real YOLO (requires trained model)
+# 5. Launch with real YOLO (requires trained model)
 ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=false
 
-# 5. Launch with TensorRT (fastest — requires exported engine)
+# 6. Launch with TensorRT (fastest — requires exported engine)
 ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=false use_trt:=true
 ```
 
@@ -95,7 +192,7 @@ ros2 launch waste_bringup waste_sorting_full.launch.py gui:=true use_mock:=false
 3. Model is auto-copied to `src/waste_detection/model/best.pt`
 4. Optional TensorRT export: `bash training/export_tensorrt.sh`
 
-See [training/README.md](training/README.md) for the full guide.
+See [training/README.md](training/README.md) for the full guide including Google Colab instructions.
 
 ## 📐 Robot Design
 
@@ -115,7 +212,7 @@ Plastic  Reject  Food
  Bin     Bin     Bin
 ```
 
-## 📡 ROS2 Topics
+## 📡 ROS 2 Topics
 
 | Topic | Type | Description |
 |-------|------|-------------|
@@ -128,6 +225,31 @@ Plastic  Reject  Food
 | `/detected_objects` | `WasteDetection` | Legacy single-camera output |
 | `/servo_position_controller/commands` | `Float64MultiArray` | Servo commands |
 
+## 🏗️ Architecture
+
+```
+┌─────────────────────────── Gazebo Jetty ───────────────────────────┐
+│   Top Camera ──→ gz topic /camera                                  │
+│   Side Camera ──→ gz topic /side_camera                            │
+│   Load Cell ──→ gz contact                                         │
+│   Waste Objects ──→ Conveyor ──→ Servo Flap ──→ Plastic/Food/Reject│
+└────────────────────────────────────────────────────────────────────┘
+        │ ros_gz_bridge                    │
+        ▼                                  ▼
+┌─────── ROS 2 Detection ────────┐  ┌── Sensor Fusion (NOVELTY) ──┐
+│  Top Detection Node            │  │  Fusion Node                 │
+│  Side Detection Node           │──│  (confidence-weighted vote)  │
+│  Load Cell Sim                 │  │  /fused_detection            │
+└────────────────────────────────┘  └──────────────────────────────┘
+                                              │
+                                    ┌─────────▼──────────┐
+                                    │  Sorting Node       │
+                                    │  → Servo Controller  │
+                                    │  → Plastic/Food/     │
+                                    │    Reject Bin         │
+                                    └─────────────────────┘
+```
+
 ## 📄 License
 
-Apache 2.0
+Apache 2.0 — see [LICENSE](LICENSE)

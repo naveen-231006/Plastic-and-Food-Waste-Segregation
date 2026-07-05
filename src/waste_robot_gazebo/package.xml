@@ -4,7 +4,7 @@
   <name>waste_robot_gazebo</name>
   <version>0.1.0</version>
   <description>Gazebo Jetty world, waste object models, and simulation launch files</description>
-  <maintainer email="user@todo.todo">user</maintainer>
+  <maintainer email="naveen231006@gmail.com">naveen-231006</maintainer>
   <license>Apache-2.0</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>

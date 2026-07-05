@@ -4,7 +4,7 @@
   <name>waste_sorting_controller</name>
   <version>0.1.0</version>
   <description>Waste sorting controller — receives detections and commands the servo flap</description>
-  <maintainer email="user@todo.todo">user</maintainer>
+  <maintainer email="naveen231006@gmail.com">naveen-231006</maintainer>
   <license>Apache-2.0</license>
 
   <depend>rclpy</depend>

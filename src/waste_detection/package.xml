@@ -4,7 +4,7 @@
   <name>waste_detection</name>
   <version>0.1.0</version>
   <description>YOLOv11 waste detection and classification node for the sorting robot</description>
-  <maintainer email="user@todo.todo">user</maintainer>
+  <maintainer email="naveen231006@gmail.com">naveen-231006</maintainer>
   <license>Apache-2.0</license>
 
   <depend>rclpy</depend>

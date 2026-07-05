@@ -1,0 +1,21 @@
+# Python dependencies for waste_detection package
+# Install with: pip install -r requirements.txt
+
+# Core ROS 2 dependencies (installed via apt, listed for reference)
+# rclpy
+# sensor_msgs
+# cv_bridge
+
+# Computer Vision
+opencv-python>=4.5.0
+numpy>=1.20.0
+
+# YOLO Detection (required for real detection mode)
+ultralytics>=8.0.0
+
+# TensorRT Export (optional — for faster inference)
+# tensorrt  # Install via NVIDIA's instructions for your GPU
+
+# Dataset Preparation (optional — for training)
+roboflow>=1.0.0
+pyyaml>=6.0
