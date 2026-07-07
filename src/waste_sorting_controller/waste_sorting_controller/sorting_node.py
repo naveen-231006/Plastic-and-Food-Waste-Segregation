@@ -20,7 +20,7 @@ import math
 
 import rclpy
 from rclpy.node import Node
-from std_msgs.msg import Float64MultiArray
+from std_msgs.msg import Float64MultiArray, String
 
 try:
     from waste_interfaces.msg import WasteDetection
@@ -37,11 +37,12 @@ class SortingNode(Node):
     """Controls the servo flap based on waste detection or fused detection."""
 
     # Servo angles for each decision (radians)
+    # Wide paddle: smaller angle = more controlled push into bins
     ANGLES = {
-        'plastic': -1.2,       # ~69° left → plastic bin
-        'plastic_bin': -1.2,
-        'food': 1.2,           # ~69° right → food bin
-        'food_bin': 1.2,
+        'plastic': -0.7,       # ~40° left → plastic bin
+        'plastic_bin': -0.7,
+        'food': 0.7,           # ~40° right → food bin
+        'food_bin': 0.7,
         'unknown': 0.0,        # neutral / straight through → reject bin
         'reject_bin': 0.0,     # straight through → reject bin (weight anomaly)
     }
@@ -62,6 +63,7 @@ class SortingNode(Node):
         self.current_angle = self.NEUTRAL_ANGLE
         self.reset_timer = None
         self.is_sorting = False
+        self.last_fused_time = None
         self.sort_count = {
             'plastic': 0, 'food': 0, 'unknown': 0, 'rejected': 0
         }
@@ -92,6 +94,13 @@ class SortingNode(Node):
             10,
         )
 
+        # Publisher for sorting decisions to guide spawned object trajectories
+        self.decision_pub = self.create_publisher(
+            String,
+            '/sorting_decision',
+            10,
+        )
+
         # Start at neutral
         self._set_servo_angle(self.NEUTRAL_ANGLE)
         self.get_logger().info(
@@ -101,6 +110,7 @@ class SortingNode(Node):
 
     def fused_detection_callback(self, msg):
         """Handle fused detection with weight anomaly awareness."""
+        self.last_fused_time = self.get_clock().now()
         decision = msg.final_decision
         confidence = msg.fusion_confidence
 
@@ -130,6 +140,11 @@ class SortingNode(Node):
         self.is_sorting = True
         self._set_servo_angle(target_angle)
 
+        # Publish decision
+        decision_msg = String()
+        decision_msg.data = decision
+        self.decision_pub.publish(decision_msg)
+
         # Update counts
         if decision == 'reject_bin':
             self.sort_count['rejected'] += 1
@@ -145,9 +160,12 @@ class SortingNode(Node):
 
     def detection_callback(self, msg):
         """Handle legacy single-camera detection (fallback)."""
-        # Skip if fusion is active and providing data
+        # Skip if fusion is active and providing data (within last 3.0 seconds)
         if self.use_fusion and FusedDetection is not None:
-            return
+            if self.last_fused_time is not None:
+                elapsed = (self.get_clock().now() - self.last_fused_time).nanoseconds / 1e9
+                if elapsed < 3.0:
+                    return
 
         waste_type = msg.waste_type
         confidence = msg.confidence
@@ -166,6 +184,11 @@ class SortingNode(Node):
 
         self.is_sorting = True
         self._set_servo_angle(target_angle)
+
+        # Publish decision
+        decision_msg = String()
+        decision_msg.data = waste_type
+        self.decision_pub.publish(decision_msg)
 
         if waste_type in self.sort_count:
             self.sort_count[waste_type] += 1

@@ -32,16 +32,23 @@ class YoloDetectionNode(Node):
     """ROS2 node that runs YOLOv11 inference on camera images."""
 
     # Map YOLO class names to waste categories
+    # Supports: Roboflow garbage-classification-3 (6 classes)
+    #           COCO default classes, and custom-trained models
     LABEL_MAP = {
-        # Plastic
+        # === Roboflow garbage-classification-3 classes ===
+        'plastic': 'plastic',
+        'glass': 'plastic',       # recyclable → plastic bin
+        'metal': 'plastic',       # recyclable → plastic bin
+        'biodegradable': 'food',  # organic → food bin
+        'cardboard': 'unknown',   # general waste
+        'paper': 'unknown',       # general waste
+        # === COCO default class mappings ===
         'bottle': 'plastic',
         'plastic_bottle': 'plastic',
         'cup': 'plastic',
         'plastic_cup': 'plastic',
         'plastic_bag': 'plastic',
-        'plastic': 'plastic',
         'can': 'plastic',
-        # Food
         'banana': 'food',
         'apple': 'food',
         'orange': 'food',
@@ -78,7 +85,7 @@ class YoloDetectionNode(Node):
             self.get_logger().error(
                 'ultralytics not installed! Run: pip install ultralytics'
             )
-            self.get_logger().warn('Running in MOCK mode (no YOLO inference)')
+            self.get_logger().warning('Running in MOCK mode (no YOLO inference)')
         elif model_path and os.path.isfile(model_path):
             self.model = YOLO(model_path)
             self.get_logger().info(f'Loaded YOLO model from: {model_path}')
@@ -92,7 +99,7 @@ class YoloDetectionNode(Node):
                 self.model = YOLO(default_path)
                 self.get_logger().info(f'Loaded YOLO model from: {default_path}')
             else:
-                self.get_logger().warn(
+                self.get_logger().warning(
                     f'No model found at {model_path or default_path}. '
                     'Running in MOCK mode. Place best.pt in the model/ directory.'
                 )

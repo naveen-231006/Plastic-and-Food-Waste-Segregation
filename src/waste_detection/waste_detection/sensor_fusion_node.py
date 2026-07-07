@@ -138,86 +138,87 @@ class SensorFusionNode(Node):
         if self.fused_pub is None:
             return
 
-        # Need at least one camera detection
-        if self.top_detection is None and self.side_detection is None:
-            return
+        try:
+            # Need at least one camera detection
+            if self.top_detection is None and self.side_detection is None:
+                return
 
-        # ── Step 1: Dual Camera Fusion ──
-        fused_type, fused_conf, top_conf, side_conf = self._fuse_cameras(
-            self.top_detection, self.side_detection
-        )
-
-        if fused_conf < self.conf_threshold:
-            return
-
-        # ── Step 2: Weight Anomaly Check ──
-        measured_weight = 0.0
-        expected_weight = 0.0
-        weight_anomaly = False
-        final_decision = self._type_to_bin(fused_type)
-
-        if self.weight_enabled and self.latest_weight is not None:
-            measured_weight = self.latest_weight.weight_grams
-            expected_weight = self._get_expected_weight(fused_type)
-            weight_anomaly = self._check_weight_anomaly(
-                fused_type, measured_weight
+            # ── Step 1: Dual Camera Fusion ──
+            fused_type, fused_conf, top_conf, side_conf = self._fuse_cameras(
+                self.top_detection, self.side_detection
             )
 
-            if weight_anomaly:
-                final_decision = 'reject_bin'
-                self.get_logger().warn(
-                    f'⚠ WEIGHT ANOMALY: {fused_type} weighs {measured_weight:.0f}g '
-                    f'(expected max: {expected_weight:.0f}g) → REJECT BIN'
+            if fused_conf < self.conf_threshold:
+                return
+
+            # ── Step 2: Weight Anomaly Check ──
+            measured_weight = 0.0
+            expected_weight = 0.0
+            weight_anomaly = False
+            final_decision = self._type_to_bin(fused_type)
+
+            if self.weight_enabled and self.latest_weight is not None:
+                measured_weight = self.latest_weight.weight_grams
+                expected_weight = self._get_expected_weight(fused_type)
+                weight_anomaly = self._check_weight_anomaly(
+                    fused_type, measured_weight
                 )
-                # Reduce confidence when weight doesn't match
-                fused_conf *= 0.7
 
-        # ── Step 3: Publish Fused Detection ──
-        fused_msg = FusedDetection()
-        fused_msg.header.stamp = self.get_clock().now().to_msg()
-        fused_msg.header.frame_id = 'base_link'
+                if weight_anomaly:
+                    final_decision = 'reject_bin'
+                    self.get_logger().warning(
+                        f'⚠ WEIGHT ANOMALY: {fused_type} weighs {measured_weight:.0f}g '
+                        f'(expected max: {expected_weight:.0f}g) → REJECT BIN'
+                    )
+                    # Reduce confidence when weight doesn't match
+                    fused_conf *= 0.7
 
-        # Vision data
-        fused_msg.waste_type = fused_type
-        fused_msg.vision_confidence = fused_conf
+            # ── Step 3: Publish Fused Detection ──
+            fused_msg = FusedDetection()
+            fused_msg.header.stamp = self.get_clock().now().to_msg()
+            fused_msg.header.frame_id = 'base_link'
 
-        # Top camera
-        fused_msg.top_camera_confidence = top_conf
-        if self.top_detection:
-            fused_msg.top_bbox_x = self.top_detection.bbox_x
-            fused_msg.top_bbox_y = self.top_detection.bbox_y
-            fused_msg.top_bbox_width = self.top_detection.bbox_width
-            fused_msg.top_bbox_height = self.top_detection.bbox_height
+            # Vision data
+            fused_msg.waste_type = fused_type
+            fused_msg.vision_confidence = fused_conf
 
-        # Side camera
-        fused_msg.side_camera_confidence = side_conf
-        if self.side_detection:
-            fused_msg.side_bbox_x = self.side_detection.bbox_x
-            fused_msg.side_bbox_y = self.side_detection.bbox_y
-            fused_msg.side_bbox_width = self.side_detection.bbox_width
-            fused_msg.side_bbox_height = self.side_detection.bbox_height
+            # Top camera
+            fused_msg.top_camera_confidence = top_conf
+            if self.top_detection:
+                fused_msg.top_bbox_x = self.top_detection.bbox_x
+                fused_msg.top_bbox_y = self.top_detection.bbox_y
+                fused_msg.top_bbox_width = self.top_detection.bbox_width
+                fused_msg.top_bbox_height = self.top_detection.bbox_height
 
-        # Weight data
-        fused_msg.measured_weight = measured_weight
-        fused_msg.expected_weight = expected_weight
-        fused_msg.weight_anomaly = weight_anomaly
+            # Side camera
+            fused_msg.side_camera_confidence = side_conf
+            if self.side_detection:
+                fused_msg.side_bbox_x = self.side_detection.bbox_x
+                fused_msg.side_bbox_y = self.side_detection.bbox_y
+                fused_msg.side_bbox_width = self.side_detection.bbox_width
+                fused_msg.side_bbox_height = self.side_detection.bbox_height
 
-        # Final decision
-        fused_msg.final_decision = final_decision
-        fused_msg.fusion_confidence = fused_conf
+            # Weight data
+            fused_msg.measured_weight = measured_weight
+            fused_msg.expected_weight = expected_weight
+            fused_msg.weight_anomaly = weight_anomaly
 
-        self.fused_pub.publish(fused_msg)
+            # Final decision
+            fused_msg.final_decision = final_decision
+            fused_msg.fusion_confidence = fused_conf
 
-        self.get_logger().info(
-            f'FUSED: {fused_type} → {final_decision} '
-            f'(vision: {fused_conf:.2f}, '
-            f'weight: {measured_weight:.0f}g, '
-            f'anomaly: {weight_anomaly})'
-        )
+            self.fused_pub.publish(fused_msg)
 
-        # Clear detections after fusion to avoid stale data
-        self.top_detection = None
-        self.side_detection = None
+            self.get_logger().info(
+                f'FUSED: {fused_type} → {final_decision} '
+                f'(vision: {fused_conf:.2f}, '
+                f'weight: {measured_weight:.0f}g, '
+                f'anomaly: {weight_anomaly})'
+            )
+        except Exception as e:
+            self.get_logger().error(f"EXCEPTION IN RUN_FUSION: {e}")
+            import traceback
+            self.get_logger().error(traceback.format_exc())
 
     def _fuse_cameras(self, top_det, side_det):
         """

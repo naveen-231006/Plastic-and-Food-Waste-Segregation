@@ -8,7 +8,13 @@
 \usepackage{xcolor}
 \usepackage{booktabs}
 \usepackage{tikz}
-\usetikzlibrary{shapes.geometric, arrows, positioner}
+\usetikzlibrary{shapes.geometric, arrows, positioning}
+
+\tikzset{
+    block/.style={rectangle, draw, fill=black!5, text width=2.4cm, text centered, rounded corners, minimum height=1cm, thin, font=\scriptsize},
+    decision/.style={diamond, draw, fill=black!5, text width=1.6cm, text centered, minimum height=1cm, thin, font=\scriptsize, aspect=1.4},
+    line/.style={draw, -latex', thin}
+}
 
 \def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
     T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
@@ -46,7 +52,7 @@ To address these limitations, we present a modular, multi-modal waste sorting ro
 \end{itemize}
 
 \section{System Architecture}
-The system consists of five main functional blocks, implemented as ROS 2 nodes:
+The system consists of five main functional blocks, implemented as ROS 2 nodes, illustrated in Fig.~\ref{fig:architecture}:
 \begin{enumerate}
     \item \textbf{Sensor Perception Nodes:} Subscribe to the top and side camera images. Under physical deployment, these run YOLOv11/TensorRT models. For resource-constrained validation, a rate-limited mock detection node simulates classifications.
     \item \textbf{Physical Weight Node:} Subscribes to Gazebo contact sensor topics or physical load cell measurements, publishing weight at 5 Hz.
@@ -54,6 +60,42 @@ The system consists of five main functional blocks, implemented as ROS 2 nodes:
     \item \textbf{Sorting Controller Node:} Maps fused decisions to servo commands ($\theta$) and interfaces with \texttt{ros2\_control}.
     \item \textbf{Gazebo Jetty Simulation:} Features a conveyor belt, local custom waste models (plastic bottles, plastic cups, food boxes, unknown items), and the physical sorting flap.
 \end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=1.5cm, auto,
+    block_s/.style={rectangle, draw, fill=black!5, text width=2.0cm, text centered, rounded corners, minimum height=0.8cm, thin, font=\scriptsize}]
+    
+    % Input Nodes
+    \node [block_s] (top) {Top Camera};
+    \node [block_s, below=0.3cm of top] (side) {Side Camera};
+    \node [block_s, below=0.3cm of side] (load) {Load Cell};
+    
+    % Bridge
+    \node [block_s, right=0.8cm of side] (bridge) {ros\_gz\_bridge};
+    
+    % Core Nodes
+    \node [block_s, right=0.8cm of bridge] (fusion) {Sensor Fusion Node};
+    \node [block_s, above=0.3cm of fusion] (detection) {ROS 2 Detection Nodes};
+    
+    % Control & Actuator
+    \node [block_s, below=0.8cm of fusion] (controller) {Sorting Controller};
+    \node [block_s, below=0.5cm of controller] (actuator) {Servo Flap / Bins};
+    
+    % Connections
+    \draw [->, thin] (top.east) -- (bridge.north west);
+    \draw [->, thin] (side.east) -- (bridge.west);
+    \draw [->, thin] (load.east) -- (bridge.south west);
+    
+    \draw [->, thin] (bridge.east) -- (fusion.west);
+    \draw [->, thin] (bridge.north east) -- (detection.west);
+    \draw [->, thin] (detection.south) -- (fusion.north);
+    \draw [->, thin] (fusion.south) -- (controller.north);
+    \draw [->, thin] (controller.south) -- (actuator.north);
+\end{tikzpicture}
+\caption{System architecture block diagram.}
+\label{fig:architecture}
+\end{figure}
 
 \section{Mathematical Formulation}
 Let the set of target waste classes be defined as:
@@ -68,7 +110,7 @@ The fusion logic separates into two cases based on camera consensus:
 \begin{enumerate}
     \item \textbf{Consensus Agreement ($T_{type} = S_{type}$):}
     The fused type $F_{type}$ is set to $T_{type}$, and the fused confidence $F_{conf}$ is given by:
-    \item \begin{equation}
+    \begin{equation}
     F_{conf} = \min \Big( \alpha \cdot \big( w_T T_{conf} + w_S S_{conf} \big),\, 1.0 \Big)
     \end{equation}
     where $\alpha = 1.2$ represents a $20\%$ consensus bonus.
@@ -91,6 +133,37 @@ The fusion logic separates into two cases based on camera consensus:
     \end{equation}
     where $\beta = 0.85$ represents a $15\%$ disagreement penalty.
 \end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=1.2cm, auto,
+    block_f/.style={rectangle, draw, fill=black!5, text width=2.2cm, text centered, rounded corners, minimum height=0.6cm, thin, font=\tiny},
+    dec_f/.style={diamond, draw, fill=black!5, text width=1.2cm, text centered, minimum height=0.6cm, thin, font=\tiny, aspect=1.3}]
+    
+    \node [block_f] (in) {Top \& Side Detections};
+    \node [dec_f, below=0.4cm of in] (agree) {Agree?};
+    \node [block_f, below left=0.4cm and 0.1cm of agree] (bonus) {Consensus Bonus\\ ($\alpha=1.2$)};
+    \node [block_f, below right=0.4cm and 0.1cm of agree] (penalty) {Disagreement Penalty\\ ($\beta=0.85$)};
+    \node [block_f, below=1.8cm of agree] (fused) {Fused Class \& Conf};
+    \node [dec_f, below=0.4cm of fused] (anomaly) {Weight $> 3\times$ Max?};
+    \node [block_f, below left=0.4cm and 0.1cm of anomaly] (reject) {Reject Bin\\ ($\eta=0.7$)};
+    \node [block_f, below right=0.4cm and 0.1cm of anomaly] (keep) {Keep Fused Bin};
+    \node [block_f, below=1.8cm of anomaly] (out) {Servo Angle $\theta$};
+    
+    \draw [->, thin] (in) -- (agree);
+    \draw [->, thin] (agree.west) -| node [near start, above] {Yes} (bonus.north);
+    \draw [->, thin] (agree.east) -| node [near start, above] {No} (penalty.north);
+    \draw [->, thin] (bonus.south) |- (fused.west);
+    \draw [->, thin] (penalty.south) |- (fused.east);
+    \draw [->, thin] (fused) -- (anomaly);
+    \draw [->, thin] (anomaly.west) -| node [near start, above] {Yes} (reject.north);
+    \draw [->, thin] (anomaly.east) -| node [near start, above] {No} (keep.north);
+    \draw [->, thin] (reject.south) |- (out.west);
+    \draw [->, thin] (keep.south) |- (out.east);
+\end{tikzpicture}
+\caption{Sensor fusion and verification algorithm flowchart.}
+\label{fig:flowchart}
+\end{figure}
 
 \subsection{Weight Anomaly Verification}
 Every waste class $k \in \mathcal{K}$ is associated with a physical mass profile $P_k$ containing expected minimum and maximum weights:
@@ -139,6 +212,26 @@ The sorting flap is driven by a position-controlled servo joint. The target angl
 \end{equation}
 
 \section{Experimental Results}
+The training and deployment pipeline for the visual classifiers is structured as shown in Fig.~\ref{fig:pipeline}. Under production configurations, object detectors are trained on customized annotated datasets, exported as optimized engines, and deployed within the ROS 2 inference nodes.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[node distance=1.8cm, auto,
+    block_p/.style={rectangle, draw, fill=black!5, text width=1.5cm, text centered, rounded corners, minimum height=0.7cm, thin, font=\tiny}]
+    
+    \node [block_p] (ds) {Dataset\\ (Roboflow)};
+    \node [block_p, right=0.5cm of ds] (train) {Train\\ (YOLOv11)};
+    \node [block_p, right=0.5cm of train] (export) {Export\\ (TensorRT)};
+    \node [block_p, right=0.5cm of export] (deploy) {Deploy\\ (ROS 2)};
+    
+    \draw [->, thin] (ds) -- (train);
+    \draw [->, thin] (train) -- (export);
+    \draw [->, thin] (export) -- (deploy);
+\end{tikzpicture}
+\caption{Model training, optimization, and ROS 2 deployment pipeline.}
+\label{fig:pipeline}
+\end{figure}
+
 The architecture was evaluated in a ROS 2 workspace running under Gazebo Jetty. To evaluate robustness, waste items were spawned on a conveyor running at $v = 0.15\text{ m/s}$. We injected weight anomalies (e.g., simulating plastic bottles filled with sand/water weighing $336\text{g}$ and $270\text{g}$) during simulation. 
 
 As shown in the logs:

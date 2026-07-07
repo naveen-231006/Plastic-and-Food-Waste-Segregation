@@ -103,7 +103,7 @@ class TrtDetectionNode(Node):
                 )
             except Exception as e:
                 self.get_logger().error(f'Failed to load TensorRT engine: {e}')
-                self.get_logger().warn(
+                self.get_logger().warning(
                     'Falling back — please ensure the engine was exported '
                     'on this GPU. TensorRT engines are GPU-specific.'
                 )
