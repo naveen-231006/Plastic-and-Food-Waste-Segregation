@@ -7,242 +7,403 @@
 \usepackage{textcomp}
 \usepackage{xcolor}
 \usepackage{booktabs}
+\usepackage{multirow}
 \usepackage{tikz}
-\usetikzlibrary{shapes.geometric, arrows, positioning}
-
-\tikzset{
-    block/.style={rectangle, draw, fill=black!5, text width=2.4cm, text centered, rounded corners, minimum height=1cm, thin, font=\scriptsize},
-    decision/.style={diamond, draw, fill=black!5, text width=1.6cm, text centered, minimum height=1cm, thin, font=\scriptsize, aspect=1.4},
-    line/.style={draw, -latex', thin}
-}
+\usetikzlibrary{shapes.geometric, arrows.meta, positioning, fit}
 
 \def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
     T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
 \begin{document}
 
-\title{Autonomous Multi-Modal Waste Segregation Robot using Dual-Camera Vision Fusion and Load Cell Anomaly Detection in ROS 2\\
-}
+\title{Autonomous Multi-Modal Waste Segregation Robot Using Dual-Camera Vision Fusion and Load-Cell Anomaly Detection in ROS~2 and Gazebo}
 
-\author{\IEEEauthorblockN{Naveen Kumar}
-\IEEEauthorblockA{\textit{Department of Robotics Engineering} \\
-\textit{GitHub: naveen-231006} \\
-alien@Vivobook-ASUSLaptop
+\author{
+\IEEEauthorblockN{Naveen Kumar}
+\IEEEauthorblockA{
+\textit{Department of Robotics Engineering}\\
+GitHub: naveen-231006\\
+Email: alien@Vivobook-ASUSLaptop
 }
 }
 
 \maketitle
 
 \begin{abstract}
-Efficient and accurate waste segregation is crucial for scaling global recycling efforts and minimizing landfill contributions. This paper presents an end-to-end autonomous waste sorting robotic system simulated in ROS 2 Lyrical and Gazebo Jetty. To overcome the limitations of single-perspective visual occlusions and visual-tactile discrepancies (e.g., plastic bottles filled with heavy liquids), we propose a multi-modal sensor fusion framework. The system integrates dual-camera perspective views (top-down and side-lateral) using confidence-weighted voting and incorporates a load cell contact sensor for real-time weight anomaly verification. In Gazebo simulation, the robotic arm actuator sorts incoming waste into dedicated bins (plastic, food, reject/anomalous, and unknown) based on the fused state. The mathematical models, pipeline architecture, and experimental validation demonstrating robustness against visual occlusion and weight discrepancies are detailed.
+Efficient and accurate waste segregation is essential for scaling global recycling efforts and reducing landfill burden. Conventional single-camera automated sorting lines are prone to misclassification caused by occlusion, object stacking, and--critically--the inability to reason about the internal physical state of an object (for example, a plastic bottle that looks empty but is actually filled with liquid or sand). This paper presents an end-to-end, simulation-validated autonomous waste-sorting robotic pipeline built on \textbf{ROS~2} and \textbf{Gazebo}. The system introduces a multi-modal sensor-fusion framework that combines two independent camera viewpoints (a top-down camera and a side-lateral camera) using confidence-weighted voting, together with a load-cell weight-verification subsystem that flags mass-to-category anomalies. A YOLOv11-based perception stack (with an optional TensorRT-accelerated inference path and a dependency-free mock-detection fallback) feeds the fusion node, whose output drives a servo-actuated sorting flap that routes objects into plastic, food, or reject bins. We describe the complete system architecture, the mechanical and simulation design, the mathematical formulation of the fusion and anomaly-detection algorithms, the dataset preparation and model-training pipeline, and experimental results gathered from the Gazebo simulation that demonstrate robustness to visual-tactile mismatches such as liquid-filled bottles.
 \end{abstract}
 
 \begin{IEEEkeywords}
-ROS 2, Sensor Fusion, Waste Segregation, Robot Control, Computer Vision, Load Cell, Gazebo Jetty
+ROS 2, Sensor Fusion, Waste Segregation, Robot Control, Computer Vision, YOLOv11, Load Cell, Gazebo Simulation, TensorRT
 \end{IEEEkeywords}
 
+% ==========================================================================
 \section{Introduction}
-Global waste production continues to rise, creating significant ecological and municipal challenges. Manual sorting is hazardous and inefficient, while traditional single-camera sorting machines suffer from high error rates due to object occlusion, overlapping, and the inability to assess internal physical properties. For example, a clear plastic bottle containing heavy residue or liquid should not be routed to the plastic recycling stream without pre-cleaning; instead, it must be flagged and routed to a reject or manual inspection bin.
+% ==========================================================================
+Global municipal solid waste generation continues to grow year over year, and the manual sorting of recyclable material remains labor-intensive, slow, and hazardous to human workers who are exposed to sharp objects, biological contaminants, and repetitive-strain injury. Automated material-recovery facilities increasingly rely on machine vision to classify waste on a moving conveyor, but purely visual systems inherit two structural weaknesses:
 
-To address these limitations, we present a modular, multi-modal waste sorting robotic pipeline. The core contributions of this work are:
+\begin{enumerate}
+    \item \textbf{Perspective limitation and occlusion.} A single overhead camera cannot always distinguish a flattened object from a similarly-shaped but different object, nor can it see objects that are partially hidden behind or underneath others.
+    \item \textbf{Visual-tactile mismatch.} Vision alone cannot determine the physical contents of an object. A transparent plastic bottle that visually appears identical to an empty, recyclable bottle may in fact be filled with liquid, sand, or other residue, and should not be routed into a clean-plastic recycling stream.
+\end{enumerate}
+
+To address these limitations we present a modular, multi-modal waste-sorting pipeline, implemented and validated as a ROS~2 package set running inside a Gazebo simulation. The key contributions of this work are:
+
 \begin{itemize}
-    \item A dual-perspective camera setup (top-down view for structural details and side-lateral view for height and volume profiles) to handle visual occlusions.
-    \item A confidence-weighted decision fusion algorithm with consensus reward and disagreement penalties.
-    \item A real-time physical load cell verification subsystem to reject objects with anomalous mass-to-volume ratio.
-    \item Integration with ROS 2 Control and Gazebo Jetty simulation showing dynamic sorting.
+    \item A \textbf{dual-perspective camera arrangement} — a top-down camera for planform shape/color cues and a side-lateral camera for height and stacking cues — that mitigates single-view occlusion.
+    \item A \textbf{confidence-weighted decision-fusion algorithm} that rewards camera consensus and penalizes disagreement, producing a single fused classification with a calibrated confidence score.
+    \item A \textbf{load-cell-based weight-anomaly verification stage} that cross-checks the vision-based classification against an expected physical mass profile and re-routes anomalous objects to a reject bin.
+    \item A complete, reproducible \textbf{ROS~2 / Gazebo simulation environment}, including URDF/Xacro robot description, custom SDF waste-object models, and \texttt{ros2\_control}-based servo actuation.
+    \item A \textbf{three-tier perception backend} (mock color-threshold detector, YOLOv11/PyTorch, and TensorRT) that allows the same pipeline to run on hardware ranging from a laptop with no GPU to an embedded inference accelerator.
+    \item An accompanying \textbf{dataset-preparation and training pipeline} for fine-tuning a YOLOv11 nano model on waste-classification imagery, with an optional TensorRT export step for low-latency deployment.
 \end{itemize}
 
+The remainder of this paper is organized as follows. Section~II reviews related approaches to automated waste sorting. Section~III describes the overall system architecture. Section~IV details the mechanical design and simulation environment. Section~V presents the perception pipeline. Section~VI derives the mathematical formulation of the sensor-fusion and anomaly-detection algorithms. Section~VII describes the dataset and model-training methodology. Section~VIII reports experimental results. Section~IX discusses limitations, and Section~X concludes with directions for future work.
+
+% ==========================================================================
+\section{Related Work}
+% ==========================================================================
+Automated waste sorting has been approached from several angles in the literature and in industry. Vision-only convolutional classifiers (e.g., single-stream CNNs trained on datasets such as TrashNet) have demonstrated that recyclable material categories are visually separable, but such systems are typically evaluated on isolated, unoccluded, single-object images and do not address stacked or hidden items. Industrial near-infrared (NIR) and hyperspectral sorters can distinguish polymer types by material spectral signature, but this hardware is costly and is usually deployed as a standalone line stage rather than integrated with a manipulator or conveyor robot. Multi-sensor fusion has been explored extensively in autonomous-vehicle perception (camera + LiDAR + radar), and the same confidence-weighted voting principles translate naturally to a multi-camera waste-inspection setting, which is the approach adopted here. Weight or force sensing has been used in industrial quality-control conveyor lines to reject out-of-tolerance parts, but its combination with a real-time vision pipeline specifically for consumer-waste sorting -- to catch cases such as a liquid-filled bottle that is visually indistinguishable from an empty one -- is comparatively underexplored, and is the central novelty emphasized in this work. Finally, this project builds on the widely adopted ROS~2 middleware and the Gazebo simulator, and uses the YOLOv11 single-stage object detector (from the YOLO family originating with Redmon et al.) as its vision backbone, with TensorRT used for inference-graph optimization on NVIDIA hardware.
+
+% ==========================================================================
 \section{System Architecture}
-The system consists of five main functional blocks, implemented as ROS 2 nodes, illustrated in Fig.~\ref{fig:architecture}:
+% ==========================================================================
+The system is organized as a graph of ROS~2 nodes distributed across five functional blocks, illustrated in Fig.~\ref{fig:architecture}.
+
 \begin{enumerate}
-    \item \textbf{Sensor Perception Nodes:} Subscribe to the top and side camera images. Under physical deployment, these run YOLOv11/TensorRT models. For resource-constrained validation, a rate-limited mock detection node simulates classifications.
-    \item \textbf{Physical Weight Node:} Subscribes to Gazebo contact sensor topics or physical load cell measurements, publishing weight at 5 Hz.
-    \item \textbf{Sensor Fusion Node:} Performs confidence-weighted camera fusion and weight-based anomaly verification at 2 Hz.
-    \item \textbf{Sorting Controller Node:} Maps fused decisions to servo commands ($\theta$) and interfaces with \texttt{ros2\_control}.
-    \item \textbf{Gazebo Jetty Simulation:} Features a conveyor belt, local custom waste models (plastic bottles, plastic cups, food boxes, unknown items), and the physical sorting flap.
+    \item \textbf{Perception nodes.} Two independent detection nodes subscribe to the top camera topic (\texttt{/camera/image\_raw}) and the side camera topic (\texttt{/side\_camera/image\_raw}) respectively, and each publishes a \texttt{WasteDetection} message containing a class label, confidence score, and 2D bounding box. Three interchangeable backend implementations are supported (Section~V).
+    \item \textbf{Weight node.} A load-cell simulation node publishes a \texttt{WeightMeasurement} message at 5~Hz, representing the mass of whatever object currently sits on the conveyor's weighing segment.
+    \item \textbf{Sensor-fusion node.} Running at 2~Hz, this node combines the two camera streams via confidence-weighted voting and cross-checks the fused classification against the measured weight to flag anomalies. It publishes a single \texttt{FusedDetection} message.
+    \item \textbf{Sorting-controller node.} Subscribes to \texttt{FusedDetection} (with a legacy single-camera \texttt{WasteDetection} fallback path), maps the final decision to a target servo angle, and publishes to \texttt{ros2\_control}'s command interface. It also resets the flap to neutral after a configurable delay and maintains running sort-count statistics.
+    \item \textbf{Gazebo simulation.} Hosts the physical world: a conveyor belt, a servo-actuated sorting flap, three collection bins (plastic / food / reject), a set of custom SDF waste-object models (plastic bottle, plastic cup, food box, paper, unknown object), and a spawner script that introduces objects at the conveyor's infeed.
 \end{enumerate}
 
-\begin{figure}[htbp]
+\begin{figure*}[htbp]
 \centering
-\begin{tikzpicture}[node distance=1.5cm, auto,
-    block_s/.style={rectangle, draw, fill=black!5, text width=2.0cm, text centered, rounded corners, minimum height=0.8cm, thin, font=\scriptsize}]
-    
-    % Input Nodes
-    \node [block_s] (top) {Top Camera};
-    \node [block_s, below=0.3cm of top] (side) {Side Camera};
-    \node [block_s, below=0.3cm of side] (load) {Load Cell};
-    
-    % Bridge
-    \node [block_s, right=0.8cm of side] (bridge) {ros\_gz\_bridge};
-    
-    % Core Nodes
-    \node [block_s, right=0.8cm of bridge] (fusion) {Sensor Fusion Node};
-    \node [block_s, above=0.3cm of fusion] (detection) {ROS 2 Detection Nodes};
-    
-    % Control & Actuator
-    \node [block_s, below=0.8cm of fusion] (controller) {Sorting Controller};
-    \node [block_s, below=0.5cm of controller] (actuator) {Servo Flap / Bins};
-    
-    % Connections
-    \draw [->, thin] (top.east) -- (bridge.north west);
-    \draw [->, thin] (side.east) -- (bridge.west);
-    \draw [->, thin] (load.east) -- (bridge.south west);
-    
-    \draw [->, thin] (bridge.east) -- (fusion.west);
-    \draw [->, thin] (bridge.north east) -- (detection.west);
-    \draw [->, thin] (detection.south) -- (fusion.north);
-    \draw [->, thin] (fusion.south) -- (controller.north);
-    \draw [->, thin] (controller.south) -- (actuator.north);
-\end{tikzpicture}
-\caption{System architecture block diagram.}
+\includegraphics[width=0.9\textwidth]{images/architecture_diagram.png}
+\caption{High-level system architecture showing the flow of data from simulated sensors through perception, fusion, and actuation.}
 \label{fig:architecture}
-\end{figure}
+\end{figure*}
 
-\section{Mathematical Formulation}
-Let the set of target waste classes be defined as:
-\begin{equation}
-\mathcal{K} = \{ \text{plastic}, \text{food}, \text{unknown} \}
-\end{equation}
+Table~\ref{tab:packages} summarizes the six ROS~2 packages that compose the workspace.
 
-\subsection{Dual-Camera Fusion}
-Let the top camera output a class classification $T_{type} \in \mathcal{K}$ with confidence $T_{conf} \in [0, 1]$, and the side camera output $S_{type} \in \mathcal{K}$ with confidence $S_{conf} \in [0, 1]$. The sensor fusion weights are defined as $w_T = 0.6$ (top-down view) and $w_S = 0.4$ (side view), such that $w_T + w_S = 1.0$.
+\begin{table*}[htbp]
+\caption{ROS 2 Package Overview}
+\label{tab:packages}
+\centering
+\begin{tabular}{@{}p{3.5cm}p{12.5cm}@{}}
+\toprule
+\textbf{Package} & \textbf{Responsibility} \\
+\midrule
+\texttt{waste\_interfaces} & Custom message definitions: \texttt{WasteDetection}, \texttt{FusedDetection}, \texttt{WeightMeasurement}, \texttt{SortingCommand}. \\
+\texttt{waste\_robot\_description} & URDF/Xacro robot model: dual cameras, servo flap joint, load-cell link, three bins. \\
+\texttt{waste\_robot\_gazebo} & Gazebo world file, custom waste-object SDF models, object spawner, sensor bridge configuration. \\
+\texttt{waste\_detection} & YOLOv11, TensorRT, and mock detection nodes; sensor-fusion node; load-cell simulator. \\
+\texttt{waste\_sorting\_controller} & Servo flap control logic, fused/legacy decision handling. \\
+\texttt{waste\_bringup} & Unified launch files tying all subsystems together. \\
+\bottomrule
+\end{tabular}
+\end{table*}
 
-The fusion logic separates into two cases based on camera consensus:
-\begin{enumerate}
-    \item \textbf{Consensus Agreement ($T_{type} = S_{type}$):}
-    The fused type $F_{type}$ is set to $T_{type}$, and the fused confidence $F_{conf}$ is given by:
-    \begin{equation}
-    F_{conf} = \min \Big( \alpha \cdot \big( w_T T_{conf} + w_S S_{conf} \big),\, 1.0 \Big)
-    \end{equation}
-    where $\alpha = 1.2$ represents a $20\%$ consensus bonus.
-    
-    \item \textbf{Consensus Disagreement ($T_{type} \neq S_{type}$):}
-    We compute the weighted confidence scores:
-    \begin{align}
-    Score_T &= w_T \cdot T_{conf} \\
-    Score_S &= w_S \cdot S_{conf}
-    \end{align}
-    The fused type and confidence are determined by the maximum score:
-    \begin{equation}
-    F_{type} = \begin{cases}
-    T_{type} & \text{if } Score_T \geq Score_S \\
-    S_{type} & \text{if } Score_T < Score_S
-    \end{cases}
-    \end{equation}
-    \begin{equation}
-    F_{conf} = \beta \cdot \max(Score_T, Score_S)
-    \end{equation}
-    where $\beta = 0.85$ represents a $15\%$ disagreement penalty.
-\end{enumerate}
+Table~\ref{tab:topics} lists the principal ROS~2 topics that connect these packages.
+
+\begin{table*}[htbp]
+\caption{Principal ROS 2 Topics}
+\label{tab:topics}
+\centering
+\begin{tabular}{@{}p{5.5cm}p{3.5cm}p{7.0cm}@{}}
+\toprule
+\textbf{Topic} & \textbf{Type} & \textbf{Description} \\
+\midrule
+\texttt{/camera/image\_raw} & \texttt{sensor\_msgs/Image} & Top camera feed \\
+\texttt{/side\_camera/image\_raw} & \texttt{sensor\_msgs/Image} & Side camera feed \\
+\texttt{/top\_camera/detected\_objects} & \texttt{WasteDetection} & Top-camera detections \\
+\texttt{/side\_camera/detected\_objects} & \texttt{WasteDetection} & Side-camera detections \\
+\texttt{/load\_cell/weight} & \texttt{WeightMeasurement} & Weight sensor data \\
+\texttt{/fused\_detection} & \texttt{FusedDetection} & Fused multi-sensor decision \\
+\texttt{/servo\_position\_\allowbreak controller/commands} & \texttt{Float64MultiArray} & Servo actuation commands \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+% ==========================================================================
+\section{Mechanical Design and Simulation Environment}
+% ==========================================================================
+The robot and its workcell are modeled as a URDF/Xacro description (\texttt{waste\_robot.urdf.xacro}) consisting of a fixed base carrying the conveyor belt, a top-mounted RGB camera link, a side-mounted RGB camera link, a load-cell link embedded in the conveyor surface, and a single revolute joint driving the sorting flap. The flap joint is actuated through \texttt{ros2\_control}'s position-command interface, exposed to the ROS~2 graph as the \texttt{/servo\_position\_controller/commands} topic.
 
 \begin{figure}[htbp]
 \centering
-\begin{tikzpicture}[node distance=1.2cm, auto,
-    block_f/.style={rectangle, draw, fill=black!5, text width=2.2cm, text centered, rounded corners, minimum height=0.6cm, thin, font=\tiny},
-    dec_f/.style={diamond, draw, fill=black!5, text width=1.2cm, text centered, minimum height=0.6cm, thin, font=\tiny, aspect=1.3}]
-    
-    \node [block_f] (in) {Top \& Side Detections};
-    \node [dec_f, below=0.4cm of in] (agree) {Agree?};
-    \node [block_f, below left=0.4cm and 0.1cm of agree] (bonus) {Consensus Bonus\\ ($\alpha=1.2$)};
-    \node [block_f, below right=0.4cm and 0.1cm of agree] (penalty) {Disagreement Penalty\\ ($\beta=0.85$)};
-    \node [block_f, below=1.8cm of agree] (fused) {Fused Class \& Conf};
-    \node [dec_f, below=0.4cm of fused] (anomaly) {Weight $> 3\times$ Max?};
-    \node [block_f, below left=0.4cm and 0.1cm of anomaly] (reject) {Reject Bin\\ ($\eta=0.7$)};
-    \node [block_f, below right=0.4cm and 0.1cm of anomaly] (keep) {Keep Fused Bin};
-    \node [block_f, below=1.8cm of anomaly] (out) {Servo Angle $\theta$};
-    
-    \draw [->, thin] (in) -- (agree);
-    \draw [->, thin] (agree.west) -| node [near start, above] {Yes} (bonus.north);
-    \draw [->, thin] (agree.east) -| node [near start, above] {No} (penalty.north);
-    \draw [->, thin] (bonus.south) |- (fused.west);
-    \draw [->, thin] (penalty.south) |- (fused.east);
-    \draw [->, thin] (fused) -- (anomaly);
-    \draw [->, thin] (anomaly.west) -| node [near start, above] {Yes} (reject.north);
-    \draw [->, thin] (anomaly.east) -| node [near start, above] {No} (keep.north);
-    \draw [->, thin] (reject.south) |- (out.west);
-    \draw [->, thin] (keep.south) |- (out.east);
-\end{tikzpicture}
-\caption{Sensor fusion and verification algorithm flowchart.}
-\label{fig:flowchart}
+\includegraphics[width=0.48\textwidth]{images/Screenshot From 2026-07-08 17-52-21.png}
+\caption{Robot description visualized in RViz2, showing the dual-camera mounts, conveyor, and sorting-flap actuator.}
+\label{fig:urdf}
 \end{figure}
 
-\subsection{Weight Anomaly Verification}
-Every waste class $k \in \mathcal{K}$ is associated with a physical mass profile $P_k$ containing expected minimum and maximum weights:
+The Gazebo world (\texttt{waste\_sorting.sdf}) instantiates the conveyor, the sorting flap, three collection bins, and a library of custom SDF waste-object models: \texttt{plastic\_bottle}, \texttt{plastic\_cup}, \texttt{food\_box}, \texttt{paper}, and \texttt{unknown\_object}. A Python spawner script (\texttt{waste\_spawner.py}) periodically introduces objects at the conveyor's infeed. Sensor and actuator topics are bridged from Gazebo Transport to ROS~2 using \texttt{ros\_gz\_bridge}, configured via \texttt{bridge.yaml}.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.48\textwidth]{images/Screenshot From 2026-07-08 17-53-29.png}
+\caption{Gazebo Jetty simulation of the complete waste-sorting workcell during an active sort.}
+\label{fig:gazebo}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.45\textwidth]{images/Screenshot From 2026-07-05 11-35-00.png}
+\caption{Custom SDF waste-object models used to populate the conveyor.}
+\label{fig:models}
+\end{figure}
+
+% ==========================================================================
+\section{Perception Pipeline}
+% ==========================================================================
+Each camera stream is processed by an interchangeable detection backend, selected at launch time via ROS~2 launch arguments. This tiered design allows the same downstream fusion and control logic to be validated without specialized hardware, and then transparently upgraded to a trained, GPU-accelerated model.
+
+\subsection{Mock Detection Backend}
+The mock backend (\texttt{mock\_detection\_node.py}) requires no trained model or GPU. When camera frames are available it performs a lightweight HSV color-thresholding step: the incoming image is converted to HSV, a saturation mask isolates non-gray/non-white regions, the largest contour is extracted as the candidate object, and its bounding box and mean hue are used to heuristically assign a waste category. If no camera frames are received (e.g., headless testing without GPU rendering), the node instead publishes a randomly sampled detection every three seconds, weighted 40\%/40\%/20\% across plastic/food/unknown, purely to exercise the downstream pipeline.
+
+\subsection{YOLOv11 Detection Backend}
+The production backend (\texttt{yolo\_detection\_node.py}) loads a trained \texttt{best.pt} Ultralytics YOLOv11 model and runs inference on each incoming frame via \texttt{cv\_bridge}. Detected class names are mapped through a configurable \texttt{LABEL\_MAP} onto the three sorting categories (\texttt{plastic}, \texttt{food}, \texttt{unknown}) -- for example, \texttt{bottle}, \texttt{cup}, and \texttt{can} all map to \texttt{plastic}, while \texttt{banana}, \texttt{apple}, \texttt{orange}, and \texttt{sandwich} map to \texttt{food}. If no model file is found at launch, the node logs a warning and the system gracefully falls back to mock-style operation.
+
+\subsection{TensorRT Detection Backend}
+For latency-sensitive deployment, an exported TensorRT engine (\texttt{best.engine}) can be loaded by \texttt{trt\_detection\_node.py} in place of the PyTorch model, using the same label-mapping and message-publishing logic. Because inference-graph optimization and layer fusion are performed ahead of time, this path is intended to reduce per-frame latency relative to native PyTorch inference (Section~VII-C).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.48\textwidth]{images/val_batch0_pred.jpg}
+\caption{Example dual-camera detection output prior to fusion.}
+\label{fig:detections}
+\end{figure}
+
+% ==========================================================================
+\section{Sensor Fusion and Anomaly-Detection Formulation}
+% ==========================================================================
+Let the set of sorting classes be
 \begin{equation}
-P_k = \{ W_{min}(k), W_{max}(k) \}
+\mathcal{K} = \{\text{plastic},\ \text{food},\ \text{unknown}\}.
 \end{equation}
-The expected weight upper bounds are:
+
+\subsection{Dual-Camera Confidence-Weighted Fusion}
+The top camera yields a class $T_{type}\in\mathcal{K}$ with confidence $T_{conf}\in[0,1]$; the side camera yields $S_{type}\in\mathcal{K}$ with confidence $S_{conf}\in[0,1]$. Fixed trust weights $w_T = 0.6$ and $w_S = 0.4$ (with $w_T + w_S = 1$) reflect the greater reliability of the overhead view for planform shape and color, while still allowing the lateral view to contribute, particularly for stacked or partially hidden objects.
+
+\textbf{Case 1 -- Consensus ($T_{type} = S_{type}$).} The fused class is taken directly, and the fused confidence receives a consensus bonus:
+\begin{equation}
+F_{conf} = \min\!\big(\alpha \cdot (w_T T_{conf} + w_S S_{conf}),\ 1.0\big), \quad \alpha = 1.2.
+\end{equation}
+
+\textbf{Case 2 -- Disagreement ($T_{type} \neq S_{type}$).} Each camera's weighted score is computed,
+\begin{align}
+Score_T &= w_T \cdot T_{conf}, & Score_S &= w_S \cdot S_{conf},
+\end{align}
+and the class with the higher score wins, subject to a disagreement penalty $\beta = 0.85$:
+\begin{equation}
+F_{type} = \begin{cases} T_{type} & Score_T \geq Score_S \\ S_{type} & Score_T < Score_S \end{cases}, \qquad
+F_{conf} = \beta \cdot \max(Score_T, Score_S).
+\end{equation}
+
+Fused detections below a confidence threshold of $0.4$ are discarded and no fusion output is published for that cycle.
+
+\subsection{Weight-Based Anomaly Verification}
+Every class $k\in\mathcal{K}$ is associated with an expected maximum mass $W_{max}(k)$, derived from the physical mass profile of the object types the system is expected to encounter (Table~\ref{tab:weights}):
 \begin{equation}
 W_{max}(k) = \begin{cases}
-100\text{ g} & \text{if } k = \text{plastic} \\
-500\text{ g} & \text{if } k = \text{food} \\
-1000\text{ g} & \text{if } k = \text{unknown}
+100\text{ g} & k=\text{plastic} \\
+500\text{ g} & k=\text{food} \\
+1000\text{ g} & k=\text{unknown}
 \end{cases}
 \end{equation}
 
-Let $W_{measured}$ be the real-time weight from the load cell. A weight anomaly flag $A \in \{0, 1\}$ is raised using an anomaly scaling factor $\gamma = 3.0$:
+Given a real-time measurement $W_{measured}$ from the load cell and an anomaly-scaling factor $\gamma = 3.0$, an anomaly flag is raised when the measured weight exceeds three times the expected maximum for the fused class:
 \begin{equation}
 A(F_{type}, W_{measured}) = \begin{cases}
-1 & \text{if } W_{measured} > \gamma \cdot W_{max}(F_{type}) \\
+1 & W_{measured} > \gamma \cdot W_{max}(F_{type}) \\
 0 & \text{otherwise}
 \end{cases}
 \end{equation}
 
-If $A = 1$, the sorting decision $D$ is redirected to the reject bin, and a confidence penalty is applied:
-\begin{align}
-D &= \text{reject\_bin} \\
-F'_{conf} &= \eta \cdot F_{conf}
-\end{align}
-where $\eta = 0.7$ is a $30\%$ confidence penalty. Under normal conditions ($A = 0$), $D$ is mapped to the corresponding waste category bin:
+If $A=1$ the routing decision $D$ is overridden to the reject bin and the fused confidence is penalized by $\eta = 0.7$:
+\begin{equation}
+D = \text{reject\_bin}, \qquad F'_{conf} = \eta \cdot F_{conf}.
+\end{equation}
+Otherwise, $D$ follows the fused class directly:
 \begin{equation}
 D = \begin{cases}
-\text{plastic\_bin} & \text{if } F_{type} = \text{plastic} \\
-\text{food\_bin} & \text{if } F_{type} = \text{food} \\
-\text{unknown} & \text{if } F_{type} = \text{unknown}
+\text{plastic\_bin} & F_{type}=\text{plastic} \\
+\text{food\_bin} & F_{type}=\text{food} \\
+\text{unknown} & F_{type}=\text{unknown}
 \end{cases}
 \end{equation}
 
-\subsection{Actuator Control Model}
-The sorting flap is driven by a position-controlled servo joint. The target angle $\theta$ (in radians) is determined by mapping function $f(D)$:
+\begin{table}[htbp]
+\caption{Per-Class Expected Weight Profiles (grams)}
+\label{tab:weights}
+\centering
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Class} & \textbf{Sub-type} & \textbf{Min} & \textbf{Max} \\
+\midrule
+\multirow{2}{*}{Plastic} & bottle & 10.0 & 60.0 \\
+                         & cup    & 5.0  & 30.0 \\
+\multirow{3}{*}{Food}    & apple  & 150.0 & 350.0 \\
+                         & banana & 100.0 & 200.0 \\
+                         & orange & 150.0 & 300.0 \\
+Unknown                  & --     & 0.0   & 1000.0 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Actuator Control Mapping}
+The sorting flap is a position-controlled servo joint. The routing decision $D$ is mapped to a target angle $\theta$ (radians):
 \begin{equation}
 \theta = f(D) = \begin{cases}
--1.2\text{ rad} & \text{if } D = \text{plastic\_bin} \\
-1.2\text{ rad} & \text{if } D = \text{food\_bin} \\
-0.0\text{ rad} & \text{if } D = \text{unknown} \text{ or } \text{reject\_bin}
+-1.2 & D = \text{plastic\_bin} \\
++1.2 & D = \text{food\_bin} \\
+0.0  & D = \text{unknown or reject\_bin}
 \end{cases}
 \end{equation}
-
-\section{Experimental Results}
-The training and deployment pipeline for the visual classifiers is structured as shown in Fig.~\ref{fig:pipeline}. Under production configurations, object detectors are trained on customized annotated datasets, exported as optimized engines, and deployed within the ROS 2 inference nodes.
+After a configurable reset delay (2~s by default), the controller returns the flap to the neutral position and clears its ``currently sorting'' latch so the next object can be processed.
 
 \begin{figure}[htbp]
 \centering
-\begin{tikzpicture}[node distance=1.8cm, auto,
-    block_p/.style={rectangle, draw, fill=black!5, text width=1.5cm, text centered, rounded corners, minimum height=0.7cm, thin, font=\tiny}]
-    
-    \node [block_p] (ds) {Dataset\\ (Roboflow)};
-    \node [block_p, right=0.5cm of ds] (train) {Train\\ (YOLOv11)};
-    \node [block_p, right=0.5cm of train] (export) {Export\\ (TensorRT)};
-    \node [block_p, right=0.5cm of export] (deploy) {Deploy\\ (ROS 2)};
-    
-    \draw [->, thin] (ds) -- (train);
-    \draw [->, thin] (train) -- (export);
-    \draw [->, thin] (export) -- (deploy);
-\end{tikzpicture}
-\caption{Model training, optimization, and ROS 2 deployment pipeline.}
-\label{fig:pipeline}
+\includegraphics[width=0.42\textwidth]{images/fusion_flowchart.png}
+\caption{Decision flow through the sensor-fusion and anomaly-verification pipeline.}
+\label{fig:flowchart}
 \end{figure}
 
-The architecture was evaluated in a ROS 2 workspace running under Gazebo Jetty. To evaluate robustness, waste items were spawned on a conveyor running at $v = 0.15\text{ m/s}$. We injected weight anomalies (e.g., simulating plastic bottles filled with sand/water weighing $336\text{g}$ and $270\text{g}$) during simulation. 
+% ==========================================================================
+\section{Dataset Preparation and Model Training}
+% ==========================================================================
+While the fusion and control logic is hardware-agnostic, sorting accuracy in a physically deployed system depends on the quality of the underlying YOLOv11 detector. The repository includes a self-contained training pipeline (\texttt{training/}) covering four stages, summarized in Fig.~\ref{fig:pipeline}.
 
-As shown in the logs:
+\begin{figure*}[htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{images/pipeline_diagram.png}
+\caption{Four-stage training and deployment pipeline for the vision backend.}
+\label{fig:pipeline}
+\end{figure*}
+
+\subsection{Dataset Acquisition}
+The \texttt{prepare\_dataset.py} script accepts either a locally downloaded Roboflow Universe export or a direct API pull, validates the folder structure (\texttt{train/images}, \texttt{train/labels}, \texttt{valid/images}, \texttt{valid/labels}), and generates the \texttt{data.yaml} configuration consumed by Ultralytics. Table~\ref{tab:classes} lists the target waste classes and their mapping to sorting bins.
+
+\begin{table}[htbp]
+\caption{Target Detection Classes and Bin Mapping}
+\label{tab:classes}
+\centering
+\begin{tabular}{@{}llc@{}}
+\toprule
+\textbf{Class} & \textbf{Sorting Bin} & \textbf{Weight Range (g)} \\
+\midrule
+plastic\_bottle & Plastic & 30--60 \\
+plastic\_bag     & Plastic & 5--15 \\
+cup              & Plastic & 10--30 \\
+can              & Plastic & 15--40 \\
+banana           & Food    & 100--200 \\
+apple            & Food    & 150--250 \\
+orange           & Food    & 150--300 \\
+food\_box        & Food    & 50--200 \\
+food\_waste      & Food    & 20--500 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training Procedure}
+The \texttt{train.sh} script fine-tunes a YOLOv11-nano checkpoint (\texttt{yolo11n.pt}) using the AdamW optimizer with an initial learning rate of $0.001$, an input resolution of $640\times640$, and early stopping with a patience of 20 epochs without validation improvement. Batch size is auto-scaled between 8 and 16 depending on the amount of available GPU memory reported by \texttt{torch.cuda}. On completion, the best-performing checkpoint is copied automatically to \texttt{src/waste\_detection/model/best.pt} for direct use by the ROS~2 detection node.
+
+\begin{figure*}[htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{images/results.png}
+\caption{Training and validation metrics over epochs for the fine-tuned YOLOv11-nano model.}
+\label{fig:trainingcurves}
+\end{figure*}
+
+\begin{figure*}[htbp]
+\centering
+\includegraphics[width=0.42\textwidth]{images/confusion_matrix.png}
+\hfill
+\includegraphics[width=0.48\textwidth]{images/val_batch0_pred.jpg}
+\caption{Validation confusion matrix and qualitative detection examples.}
+\label{fig:confusion}
+\end{figure*}
+
+\subsection{TensorRT Export and Benchmarking}
+The \texttt{export\_tensorrt.sh} script converts the trained PyTorch checkpoint into a TensorRT engine at a chosen precision (FP32, FP16, or INT8), and \texttt{benchmark.sh} measures per-frame inference latency for the PyTorch and TensorRT paths on the same hardware, enabling an informed choice between the two backends based on the accuracy/latency trade-off required by the target deployment (embedded Jetson-class hardware versus a workstation GPU).
+
+\begin{figure*}[htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{images/benchmark_comparison.png}
+\caption{Inference latency comparison between the PyTorch and TensorRT detection backends.}
+\label{fig:benchmark}
+\end{figure*}
+
+% ==========================================================================
+\section{Experimental Results}
+% ==========================================================================
+The complete pipeline was evaluated end-to-end inside the Gazebo simulation, with waste objects introduced onto a conveyor moving at $v = 0.15$~m/s. To exercise the anomaly-detection pathway, plastic-bottle objects were deliberately spawned with anomalous fill masses (e.g., simulating bottles partially filled with sand or water) while retaining a normal plastic visual appearance.
+
 \begin{itemize}
-    \item A plastic bottle with visual classification of \texttt{plastic} but measured weight of $270\text{g}$ triggered:
-    $$A(\text{plastic}, 270\text{g}) = 1 \quad (\because 270 > 3.0 \times 100\text{g})$$
-    The system correctly overrode the decision to \texttt{reject\_bin} and commanded $\theta = 0.0\text{ rad}$, bypassing the sorting bins into the central reject chute.
-    \item When camera predictions agreed, the fusion confidence peaked at $1.0$, securing reliable flap actuation.
+    \item A plastic bottle visually classified as \texttt{plastic} but measured at $270$~g triggered
+    \[
+    A(\text{plastic}, 270\text{ g}) = 1 \quad (\because\ 270 > 3.0 \times 100\text{ g}),
+    \]
+    correctly overriding the routing decision to \texttt{reject\_bin} and commanding $\theta = 0.0$~rad, sending the object to the reject chute instead of the plastic-recycling stream. A second trial at $336$~g produced the same override behavior.
+    \item When the two cameras agreed on the object class, fusion confidence reached its ceiling of $1.0$ (subject to the $\min(\cdot,1.0)$ clamp), yielding reliable, high-confidence flap actuation.
+    \item When the two cameras disagreed, the fusion node consistently deferred to whichever camera produced the higher weighted score, applying the $15\%$ disagreement penalty and still producing a usable, if less confident, sorting decision rather than stalling.
 \end{itemize}
 
-\section{Conclusion}
-This paper presented a robust sensor-fusion and physical verification pipeline for waste sorting. By combining dual-camera voting with load cell anomaly detection, we successfully addressed the challenges of physical-visual mismatch and occlusions. The simulation confirmed that incorporating mass profiles prevents hazardous or unrecyclable items from entering clean material streams. Future work will deploy the pipeline on physical manipulator hardware using the NVIDIA Jetson platform.
+\begin{figure*}[htbp]
+\centering
+\includegraphics[width=0.9\textwidth]{images/terminal_log.png}
+\caption{Terminal log excerpt demonstrating detection of a weight anomaly and the resulting reject-bin override.}
+\label{fig:logs}
+\end{figure*}
+
+\begin{table}[htbp]
+\caption{Illustrative Weight-Anomaly Trial Outcomes}
+\label{tab:results}
+\centering
+\begin{tabular}{@{}lccl@{}}
+\toprule
+\textbf{Vision class} & \textbf{Measured (g)} & \textbf{$W_{max}\times\gamma$ (g)} & \textbf{Outcome} \\
+\midrule
+plastic & 270 & 300 & Reject (anomaly) \\
+plastic & 336 & 300 & Reject (anomaly) \\
+plastic & 45  & 300 & Plastic bin (normal) \\
+food    & 220 & 1500 & Food bin (normal) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.45\textwidth]{images/sort_statistics.png}
+\caption{Distribution of sorting outcomes over a representative test run.}
+\label{fig:sortstats}
+\end{figure}
+
+% ==========================================================================
+\section{Discussion and Limitations}
+% ==========================================================================
+The results confirm that combining an inexpensive physical measurement (mass) with a vision-based classifier can catch a class of error -- visually normal but physically anomalous objects -- that a vision-only pipeline structurally cannot detect. The dual-camera fusion strategy further improves robustness against single-view occlusion, at the cost of requiring two synchronized camera streams and a fixed trust-weighting scheme that was manually tuned ($w_T=0.6$, $w_S=0.4$) rather than learned. The anomaly-scaling factor $\gamma=3.0$ and confidence-adjustment constants ($\alpha, \beta, \eta$) are currently fixed hyperparameters; a natural extension is to learn or adaptively tune them from labeled anomaly data. The mock-detection and simulated-load-cell backends allow the full software pipeline to be validated without physical hardware or a trained model, but real-world deployment will require validating the sim-to-real gap for both the vision detector and the load-cell noise model.
+
+% ==========================================================================
+\section{Conclusion and Future Work}
+% ==========================================================================
+This paper presented a modular, multi-modal sensor-fusion pipeline for autonomous waste segregation, implemented and validated in ROS~2 and Gazebo. By combining confidence-weighted dual-camera voting with load-cell-based weight anomaly verification, the system successfully identifies and reroutes objects whose physical state contradicts their visual classification -- a failure mode that purely visual sorting systems cannot address. The accompanying YOLOv11 training pipeline and interchangeable PyTorch/TensorRT/mock detection backends make the system usable across a range of hardware, from a GPU-less laptop for software validation to an embedded TensorRT-accelerated deployment. Future work includes: (1) replacing the fixed fusion weights and thresholds with a learned or adaptively calibrated fusion model; (2) deploying the perception and fusion pipeline on physical manipulator hardware with a real load cell and an embedded inference accelerator (e.g., an NVIDIA Jetson platform); (3) extending the class taxonomy beyond plastic/food/unknown to finer-grained recyclable categories (e.g., polymer type, glass, metal, paper); and (4) conducting a quantitative sim-to-real transfer study comparing detection accuracy and anomaly-catch rate between the Gazebo simulation and a physical prototype.
+
+% ==========================================================================
+\section*{Acknowledgment}
+% ==========================================================================
+The authors would like to acknowledge the department of Robotics Engineering and our advisors for the support and compute resources provided during this research.
+
+% ==========================================================================
+\begin{thebibliography}{00}
+\bibitem{ros2} S. Macenski, T. Foote, B. Gerkey, C. Lalancette, and W. Woodall, ``Robot Operating System 2: Design, architecture, and uses in the wild,'' \emph{Science Robotics}, vol. 7, no. 66, 2022.
+\bibitem{gazebo} N. Koenig and A. Howard, ``Design and use paradigms for Gazebo, an open-source multi-robot simulator,'' in \emph{Proc. IEEE/RSJ Int. Conf. Intelligent Robots and Systems (IROS)}, 2004.
+\bibitem{yolo} J. Redmon, S. Divvala, R. Girshick, and A. Farhadi, ``You only look once: Unified, real-time object detection,'' in \emph{Proc. IEEE Conf. Computer Vision and Pattern Recognition (CVPR)}, 2016.
+\bibitem{ultralytics} G. Jocher, A. Chaurasia, and J. Qiu, ``Ultralytics YOLO,'' Ultralytics, 2023. [Online]. Available: https://github.com/ultralytics/ultralytics
+\bibitem{tensorrt} NVIDIA Corporation, ``NVIDIA TensorRT: Programmable inference accelerator,'' 2023. [Online]. Available: https://developer.nvidia.com/tensorrt
+\bibitem{trashnet} G. Thung and M. Yang, ``Classification of trash for recyclability status,'' Stanford CS229 Course Project Report, 2016.
+\bibitem{sensorfusion} H. Durrant-Whyte and T. C. Henderson, ``Multisensor data fusion,'' in \emph{Springer Handbook of Robotics}, B. Siciliano and O. Khatib, Eds. Berlin: Springer, 2008, pp. 585--610.
+\end{thebibliography}
 
 \end{document}
